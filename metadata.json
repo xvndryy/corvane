@@ -1,0 +1,6 @@
+{
+  "name": "Corvane",
+  "description": "A modern, minimalist SaaS dashboard interface for Corvane, an AI-powered website builder with interactive previews and generation features.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
