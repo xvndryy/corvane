@@ -10,7 +10,9 @@ import {
   Sparkles,
   User,
   Zap,
-  X
+  X,
+  Shield,
+  ShieldAlert
 } from "lucide-react";
 
 export type SidebarTab = 'dashboard' | 'builder' | 'leads' | 'finance' | 'university' | 'settings';
@@ -71,9 +73,6 @@ export default function Sidebar({ activeTab, onTabChange, userEmail, plan, usesU
         <div className="flex flex-col gap-5">
           <div id="brand-logo" className="flex items-center justify-between">
             <div className="flex items-center gap-2.5">
-              <div className="w-8 h-8 rounded-xl bg-gradient-to-br from-violet-600 to-indigo-500 flex items-center justify-center text-white shadow-sm shadow-indigo-100">
-                <Sparkles className="w-4 h-4 text-white" />
-              </div>
               <span className="font-display font-bold text-lg text-slate-800 tracking-tight">Corvane</span>
             </div>
 
@@ -141,6 +140,18 @@ export default function Sidebar({ activeTab, onTabChange, userEmail, plan, usesU
                   activeTab === 'settings' ? "text-indigo-600" : "text-slate-400 group-hover:text-slate-600"
                 }`} />
                 Settings
+              </button>
+              <button
+                id="sidebar-item-admin"
+                onClick={() => {
+                  window.history.pushState({}, "", "/admin");
+                  window.dispatchEvent(new Event("popstate"));
+                  if (onClose) onClose();
+                }}
+                className="w-full flex items-center gap-2 px-2.5 py-1 rounded-lg font-medium text-[11px] text-slate-400 hover:text-slate-600 transition-all duration-200 cursor-pointer"
+              >
+                <Shield className="w-3 h-3 text-slate-400" />
+                <span>Admin</span>
               </button>
             </div>
           </div>

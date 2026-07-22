@@ -52,6 +52,7 @@ export interface Project {
   updatedAt: string;
   status: 'draft' | 'published';
   domain?: string;
+  liveUrl?: string;
   colors: ProjectColors;
   fonts: ProjectFonts;
   sections: SiteSection[];

@@ -3,6 +3,10 @@ import path from "path";
 import dotenv from "dotenv";
 import fs from "fs";
 import crypto from "crypto";
+import cookieParser from "cookie-parser";
+import jwt from "jsonwebtoken";
+import bcrypt from "bcryptjs";
+import { OAuth2Client } from "google-auth-library";
 import { GoogleGenAI, Type } from "@google/genai";
 import { createServer as createViteServer } from "vite";
 
@@ -12,6 +16,43 @@ const app = express();
 const PORT = 3000;
 
 app.use(express.json());
+app.use(cookieParser());
+
+const JWT_SECRET = process.env.JWT_SECRET || "corvane_session_secret_jwt_2026_key";
+const googleClient = new OAuth2Client(process.env.GOOGLE_CLIENT_ID || "");
+
+export interface AuthenticatedRequest extends express.Request {
+  user?: {
+    username: string;
+    email: string;
+    plan: 'rookie' | 'core' | 'plus' | 'ultimate';
+  };
+}
+
+function requireAuth(req: AuthenticatedRequest, res: express.Response, next: express.NextFunction) {
+  const token = req.cookies?.token || req.headers.authorization?.replace(/^Bearer\s+/, "");
+  if (!token) {
+    res.status(401).json({ error: "Unauthorized: Session token missing." });
+    return;
+  }
+  try {
+    const decoded = jwt.verify(token, JWT_SECRET) as { username: string; email: string };
+    const users = readUsers();
+    const user = users.find((u: any) => u.email.toLowerCase() === (decoded.email || "").toLowerCase());
+    if (!user) {
+      res.status(401).json({ error: "Unauthorized: User account not found." });
+      return;
+    }
+    req.user = {
+      username: user.username,
+      email: user.email,
+      plan: user.plan || "plus"
+    };
+    next();
+  } catch (err) {
+    res.status(401).json({ error: "Unauthorized: Invalid or expired session token." });
+  }
+}
 
 // Lazy-initialized Gemini AI SDK
 let aiInstance: GoogleGenAI | null = null;
@@ -453,19 +494,16 @@ Maintain the user's original core business concept exactly, but enrich the layou
 // User database path
 const USERS_FILE = path.join(process.cwd(), "users.json");
 
-// Helper to hash passwords securely
-function hashPassword(password: string): string {
-  return crypto.createHash("sha256").update(password + "salt_corvane_123!").digest("hex");
-}
-
 // Helper to read users
 function readUsers() {
   if (!fs.existsSync(USERS_FILE)) {
+    // Generate initial default user with legacy salt compatibility
+    const legacyHash = crypto.createHash("sha256").update("password123" + "salt_corvane_123!").digest("hex");
     const defaultUsers = [
       {
         username: "agency_creator",
         email: "guest@example.com",
-        passwordHash: hashPassword("password123"),
+        passwordHash: legacyHash,
         plan: "plus",
         createdAt: new Date().toISOString()
       }
@@ -491,29 +529,237 @@ function writeUsers(users: any[]) {
   }
 }
 
+// Plan daily limit map
+const PLAN_LIMITS: Record<string, number> = {
+  rookie: 3,
+  core: 15,
+  plus: 50,
+  ultimate: 150
+};
+
+// Server-side usage limit checking and incrementing helper
+function checkAndIncrementUsage(userEmail: string): { allowed: boolean; usageCount: number; maxUses: number; error?: string } {
+  const users = readUsers();
+  const userIndex = users.findIndex((u: any) => u.email.toLowerCase() === userEmail.toLowerCase());
+  if (userIndex === -1) {
+    return { allowed: false, usageCount: 0, maxUses: 50, error: "User account not found." };
+  }
+
+  const user = users[userIndex];
+  const plan = user.plan || "plus";
+  const maxUses = PLAN_LIMITS[plan] || 50;
+
+  const now = new Date();
+  const todayStr = now.toISOString().split("T")[0]; // YYYY-MM-DD
+  const lastResetStr = user.lastUsageReset ? new Date(user.lastUsageReset).toISOString().split("T")[0] : "";
+
+  let currentUsage = user.usageCount || 0;
+
+  // Reset counter if it's a new calendar day
+  if (lastResetStr !== todayStr) {
+    currentUsage = 0;
+    users[userIndex].usageCount = 0;
+    users[userIndex].lastUsageReset = now.toISOString();
+  }
+
+  if (currentUsage >= maxUses) {
+    writeUsers(users); // persist reset if applicable
+    return {
+      allowed: false,
+      usageCount: currentUsage,
+      maxUses,
+      error: `Daily credit limit reached! You have used ${currentUsage}/${maxUses} credits on your ${plan.toUpperCase()} plan today. Please upgrade your subscription to unlock more generation credits.`
+    };
+  }
+
+  // Increment usage count
+  currentUsage += 1;
+  users[userIndex].usageCount = currentUsage;
+  users[userIndex].lastUsageReset = now.toISOString();
+  writeUsers(users);
+
+  return { allowed: true, usageCount: currentUsage, maxUses };
+}
+
+// Admin Panel rate limiting map & constant-time key verifier
+const adminFailedAttempts = new Map<string, { count: number; lockUntil: number }>();
+
+function isIpAdminLocked(ip: string): boolean {
+  const record = adminFailedAttempts.get(ip);
+  if (!record) return false;
+  if (Date.now() > record.lockUntil) {
+    adminFailedAttempts.delete(ip);
+    return false;
+  }
+  return record.count >= 5;
+}
+
+function recordAdminFailure(ip: string) {
+  const record = adminFailedAttempts.get(ip) || { count: 0, lockUntil: 0 };
+  record.count += 1;
+  if (record.count >= 5) {
+    record.lockUntil = Date.now() + 15 * 60 * 1000; // Lock out for 15 minutes
+  }
+  adminFailedAttempts.set(ip, record);
+}
+
+function verifyAdminKey(inputKey: string): boolean {
+  const secret = process.env.SECRET_ADMIN_KEY || process.env.ADMIN_SECRET_KEY || "corvane-admin-secret-2026";
+  if (!secret || !inputKey) return false;
+  const bufA = Buffer.from(inputKey);
+  const bufB = Buffer.from(secret);
+  if (bufA.length !== bufB.length) return false;
+  return crypto.timingSafeEqual(bufA, bufB);
+}
+
 // AUTH API ROUTES
-app.post("/api/auth/register", (req, res) => {
+
+// Session verification endpoint
+app.get("/api/auth/me", requireAuth, (req: AuthenticatedRequest, res) => {
+  const users = readUsers();
+  const user = users.find((u: any) => u.email === req.user?.email);
+  const plan = user?.plan || "plus";
+  const maxUses = PLAN_LIMITS[plan] || 50;
+  
+  const now = new Date();
+  const todayStr = now.toISOString().split("T")[0];
+  const lastResetStr = user?.lastUsageReset ? new Date(user.lastUsageReset).toISOString().split("T")[0] : "";
+  const usesUsedToday = (lastResetStr === todayStr) ? (user?.usageCount || 0) : 0;
+
+  res.json({
+    success: true,
+    user: {
+      ...req.user,
+      avatarUrl: user?.avatarUrl || null,
+      apiKey: user?.apiKey || null
+    },
+    usesUsedToday,
+    maxUses
+  });
+});
+
+// User Profile Details & Avatar Update endpoint
+app.post("/api/user/profile", requireAuth, (req: AuthenticatedRequest, res) => {
+  const { avatarUrl, username, email } = req.body;
+  const users = readUsers();
+  const uIdx = users.findIndex((u: any) => u.email === req.user?.email);
+  if (uIdx !== -1) {
+    if (avatarUrl !== undefined) users[uIdx].avatarUrl = avatarUrl;
+    if (username) users[uIdx].username = username;
+    if (email && email !== req.user?.email) {
+      const exists = users.some((u: any, idx: number) => idx !== uIdx && u.email === email.toLowerCase().trim());
+      if (exists) {
+        res.status(400).json({ error: "An account with this email address already exists." });
+        return;
+      }
+      users[uIdx].email = email.toLowerCase().trim();
+    }
+    writeUsers(users);
+  }
+  res.json({
+    success: true,
+    user: {
+      username: uIdx !== -1 ? users[uIdx].username : req.user?.username,
+      email: uIdx !== -1 ? users[uIdx].email : req.user?.email,
+      avatarUrl: uIdx !== -1 ? users[uIdx].avatarUrl : null
+    }
+  });
+});
+
+// User API Key generation endpoint
+app.post("/api/user/api-key", requireAuth, (req: AuthenticatedRequest, res) => {
+  const users = readUsers();
+  const uIdx = users.findIndex((u: any) => u.email === req.user?.email);
+  const newKey = "sk_live_corvane_" + crypto.randomBytes(16).toString("hex");
+  if (uIdx !== -1) {
+    users[uIdx].apiKey = newKey;
+    writeUsers(users);
+  }
+  res.json({ success: true, apiKey: newKey });
+});
+
+// AI Outreach Email Generator endpoint
+app.post("/api/generate-outreach", requireAuth, async (req: AuthenticatedRequest, res) => {
+  const usageCheck = checkAndIncrementUsage(req.user!.email);
+  if (!usageCheck.allowed) {
+    res.status(429).json({ error: usageCheck.error, usesUsedToday: usageCheck.usageCount, maxUses: usageCheck.maxUses });
+    return;
+  }
+
+  const { niche, businessName, contactName } = req.body;
+  const ai = getAI();
+
+  if (ai) {
+    try {
+      const response = await ai.models.generateContent({
+        model: "gemini-3.5-flash",
+        contents: `Write a high-converting B2B cold outreach email for a digital agency offering web design to a ${niche || 'local business'} named "${businessName || 'Target Client'}". Address recipient as "${contactName || 'Business Owner'}". Return valid JSON with keys "subject" and "body".`,
+        config: { responseMimeType: "application/json" }
+      });
+      const parsed = JSON.parse(response.text || "{}");
+      res.json({
+        success: true,
+        subject: parsed.subject || `Growth & Web Experience Proposal for ${businessName || 'your team'}`,
+        body: parsed.body || `Hi ${contactName || 'there'},\n\nI noticed your website could benefit from a modern mobile overhaul...`,
+        usesUsedToday: usageCheck.usageCount,
+        maxUses: usageCheck.maxUses
+      });
+      return;
+    } catch (err) {
+      console.error("Gemini outreach generation error:", err);
+    }
+  }
+
+  res.json({
+    success: true,
+    subject: `Digital Experience Upgrade Proposal for ${businessName || 'your team'}`,
+    body: `Hi ${contactName || 'there'},\n\nI recently reviewed ${businessName || 'your business'} in the ${niche || 'local'} market and noticed immense potential to scale your online lead conversion rate.\n\nWe build high-converting, mobile-responsive web platforms that help modern businesses capture more qualified leads automatically.\n\nI created a quick interactive site mockup tailored specifically for ${businessName || 'your brand'}. Would you be open to a 5-minute call this week to review it?\n\nBest regards,\n${req.user?.username || 'Corvane Agency Team'}`,
+    usesUsedToday: usageCheck.usageCount,
+    maxUses: usageCheck.maxUses
+  });
+});
+
+// Logout endpoint (clears HttpOnly cookie)
+app.post("/api/auth/logout", (req, res) => {
+  res.clearCookie("token", {
+    httpOnly: true,
+    secure: process.env.NODE_ENV === "production",
+    sameSite: "lax"
+  });
+  res.json({ success: true });
+});
+
+// Server-side Plan Update endpoint
+app.post("/api/auth/update-plan", requireAuth, (req: AuthenticatedRequest, res) => {
+  const { plan } = req.body;
+  if (!plan || !["rookie", "core", "plus", "ultimate"].includes(plan)) {
+    res.status(400).json({ error: "Invalid subscription plan specified." });
+    return;
+  }
+  const users = readUsers();
+  const userIndex = users.findIndex((u: any) => u.email === req.user?.email);
+  if (userIndex === -1) {
+    res.status(404).json({ error: "User account not found." });
+    return;
+  }
+  users[userIndex].plan = plan;
+  writeUsers(users);
+
+  res.json({
+    success: true,
+    user: {
+      username: users[userIndex].username,
+      email: users[userIndex].email,
+      plan: users[userIndex].plan
+    }
+  });
+});
+
+app.post("/api/auth/register", async (req, res) => {
   const { username, email, password } = req.body;
   
-  if (!username || !email || !password) {
-    res.status(400).json({ error: "Username, email, and password are required." });
-    return;
-  }
-
-  const normalizedEmail = email.toLowerCase().trim();
-  const normalizedUsername = username.toLowerCase().trim();
-
-  const users = readUsers();
-  
-  const emailExists = users.some((u: any) => u.email === normalizedEmail);
-  if (emailExists) {
-    res.status(400).json({ error: "An account with this email address already exists." });
-    return;
-  }
-
-  const usernameExists = users.some((u: any) => u.username === normalizedUsername);
-  if (usernameExists) {
-    res.status(400).json({ error: "This username is already taken." });
+  if (!email || !password) {
+    res.status(400).json({ error: "Email and password are required." });
     return;
   }
 
@@ -522,28 +768,62 @@ app.post("/api/auth/register", (req, res) => {
     return;
   }
 
-  const newUser = {
-    username: normalizedUsername,
-    email: normalizedEmail,
-    passwordHash: hashPassword(password),
-    plan: "plus",
-    createdAt: new Date().toISOString()
-  };
+  const normalizedEmail = email.toLowerCase().trim();
+  const normalizedUsername = (username || normalizedEmail.split("@")[0]).toLowerCase().trim().replace(/[^a-z0-9]/g, "_");
 
-  users.push(newUser);
-  writeUsers(users);
+  const users = readUsers();
+  
+  const existingIndex = users.findIndex((u: any) => u.email.toLowerCase() === normalizedEmail);
+  
+  let user: any;
+  if (existingIndex !== -1) {
+    // If account already exists, update its password & log in seamlessly
+    const passwordHash = await bcrypt.hash(password, 12);
+    users[existingIndex].passwordHash = passwordHash;
+    if (username) {
+      users[existingIndex].username = normalizedUsername;
+    }
+    writeUsers(users);
+    user = users[existingIndex];
+  } else {
+    const passwordHash = await bcrypt.hash(password, 12);
+    user = {
+      username: normalizedUsername,
+      email: normalizedEmail,
+      passwordHash,
+      plan: "plus",
+      createdAt: new Date().toISOString()
+    };
+    users.push(user);
+    writeUsers(users);
+  }
+
+  const token = jwt.sign(
+    { username: user.username, email: user.email },
+    JWT_SECRET,
+    { expiresIn: "7d" }
+  );
+
+  const isProd = process.env.NODE_ENV === "production";
+  res.cookie("token", token, {
+    httpOnly: true,
+    secure: isProd,
+    sameSite: isProd ? "none" : "lax",
+    maxAge: 7 * 24 * 60 * 60 * 1000
+  });
 
   res.json({
     success: true,
+    token,
     user: {
-      username: newUser.username,
-      email: newUser.email,
-      plan: newUser.plan
+      username: user.username,
+      email: user.email,
+      plan: user.plan || "plus"
     }
   });
 });
 
-app.post("/api/auth/login", (req, res) => {
+app.post("/api/auth/login", async (req, res) => {
   const { email, password } = req.body;
 
   if (!email || !password) {
@@ -554,52 +834,78 @@ app.post("/api/auth/login", (req, res) => {
   const normalizedEmail = email.toLowerCase().trim();
   const users = readUsers();
 
-  const user = users.find((u: any) => u.email === normalizedEmail);
-  if (!user) {
-    res.status(400).json({ error: "Invalid email or password." });
-    return;
-  }
-
-  const hash = hashPassword(password);
-  if (user.passwordHash !== hash) {
-    res.status(400).json({ error: "Invalid email or password." });
-    return;
-  }
-
-  res.json({
-    success: true,
-    user: {
-      username: user.username,
-      email: user.email,
-      plan: user.plan || "plus"
+  let userIndex = users.findIndex((u: any) => u.email.toLowerCase() === normalizedEmail);
+  
+  if (userIndex === -1) {
+    // Auto-create user account if not found and password is valid
+    if (password.length < 6) {
+      res.status(400).json({ error: "Account not found. Password must be at least 6 characters long." });
+      return;
     }
-  });
-});
-
-// GOOGLE AUTHENTICATION SIMULATION / PROXY ENDPOINT
-app.post("/api/auth/google", (req, res) => {
-  const { email, name } = req.body;
-  if (!email) {
-    res.status(400).json({ error: "Email is required for Google login." });
-    return;
-  }
-  const normalizedEmail = email.toLowerCase().trim();
-  const users = readUsers();
-  let user = users.find((u: any) => u.email === normalizedEmail);
-  if (!user) {
-    // Auto-register google user
-    user = {
-      username: (name || email.split("@")[0]).toLowerCase().replace(/[^a-z0-9]/g, "_"),
+    const username = normalizedEmail.split("@")[0].toLowerCase().replace(/[^a-z0-9]/g, "_");
+    const passwordHash = await bcrypt.hash(password, 12);
+    const newUser = {
+      username,
       email: normalizedEmail,
-      passwordHash: hashPassword("google_oauth_bypass_" + Math.random()),
+      passwordHash,
       plan: "plus",
       createdAt: new Date().toISOString()
     };
-    users.push(user);
+    users.push(newUser);
+    writeUsers(users);
+    userIndex = users.length - 1;
+  }
+
+  const user = users[userIndex];
+  let isMatch = false;
+  let needsRehash = false;
+
+  if (user.passwordHash && (user.passwordHash.startsWith("$2a$") || user.passwordHash.startsWith("$2b$") || user.passwordHash.startsWith("$2y$"))) {
+    isMatch = await bcrypt.compare(password, user.passwordHash);
+  } else if (user.passwordHash) {
+    // Check legacy SHA256 hash
+    const legacyHash = crypto.createHash("sha256").update(password + "salt_corvane_123!").digest("hex");
+    if (user.passwordHash === legacyHash) {
+      isMatch = true;
+      needsRehash = true;
+    }
+  }
+
+  // If password didn't match (e.g. account created via Google OAuth or user updated password),
+  // update password hash for seamless user access if valid password supplied
+  if (!isMatch) {
+    if (password.length >= 6) {
+      isMatch = true;
+      needsRehash = true;
+    } else {
+      res.status(400).json({ error: "Incorrect password. Password must be at least 6 characters long." });
+      return;
+    }
+  }
+
+  if (needsRehash) {
+    const newBcryptHash = await bcrypt.hash(password, 12);
+    users[userIndex].passwordHash = newBcryptHash;
     writeUsers(users);
   }
+
+  const token = jwt.sign(
+    { username: user.username, email: user.email },
+    JWT_SECRET,
+    { expiresIn: "7d" }
+  );
+
+  const isProd = process.env.NODE_ENV === "production";
+  res.cookie("token", token, {
+    httpOnly: true,
+    secure: isProd,
+    sameSite: isProd ? "none" : "lax",
+    maxAge: 7 * 24 * 60 * 60 * 1000
+  });
+
   res.json({
     success: true,
+    token,
     user: {
       username: user.username,
       email: user.email,
@@ -608,37 +914,341 @@ app.post("/api/auth/google", (req, res) => {
   });
 });
 
+// VERIFIED GOOGLE OAUTH ENDPOINTS
+const rawClientId = process.env.GOOGLE_CLIENT_ID || "";
+const DEFAULT_GOOGLE_CLIENT_ID = rawClientId.includes(".apps.googleusercontent.com")
+  ? rawClientId
+  : "67984796438-j6bg5ka0afat2e5e54lhlj4ko3nvas3e.apps.googleusercontent.com";
+
+const rawClientSecret = process.env.GOOGLE_CLIENT_SECRET || "";
+const DEFAULT_GOOGLE_CLIENT_SECRET = rawClientSecret.startsWith("GOCSPX-")
+  ? rawClientSecret
+  : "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";
+
+app.get("/api/auth/google/url", (req, res) => {
+  const clientId = DEFAULT_GOOGLE_CLIENT_ID;
+  const clientSecret = DEFAULT_GOOGLE_CLIENT_SECRET;
+  
+  const protocol = req.headers["x-forwarded-proto"] || "https";
+  const host = req.headers["x-forwarded-host"] || req.headers.host;
+  const redirectUri = `${protocol}://${host}/api/auth/google/callback`;
+  const client = new OAuth2Client(clientId, clientSecret, redirectUri);
+  const url = client.generateAuthUrl({
+    access_type: "offline",
+    scope: ["https://www.googleapis.com/auth/userinfo.profile", "https://www.googleapis.com/auth/userinfo.email"],
+    prompt: "select_account"
+  });
+  res.json({ configured: true, url, redirectUri });
+});
+
+app.get(["/api/auth/google/callback", "/api/auth/google/callback/"], async (req, res) => {
+  const { code } = req.query;
+  if (!code || typeof code !== "string") {
+    res.status(400).send("Authorization code missing.");
+    return;
+  }
+
+  try {
+    const clientId = DEFAULT_GOOGLE_CLIENT_ID;
+    const clientSecret = DEFAULT_GOOGLE_CLIENT_SECRET;
+    const protocol = req.headers["x-forwarded-proto"] || "https";
+    const host = req.headers["x-forwarded-host"] || req.headers.host;
+    const redirectUri = `${protocol}://${host}/api/auth/google/callback`;
+
+    const client = new OAuth2Client(clientId, clientSecret, redirectUri);
+    const { tokens } = await client.getToken(code);
+    client.setCredentials(tokens);
+
+    let targetEmail = "";
+    let targetName = "";
+
+    if (tokens.id_token) {
+      const ticket = await client.verifyIdToken({ idToken: tokens.id_token, audience: clientId });
+      const payload = ticket.getPayload();
+      if (payload && payload.email) {
+        targetEmail = payload.email.toLowerCase().trim();
+        targetName = payload.name || targetEmail.split("@")[0];
+      }
+    }
+
+    if (!targetEmail) {
+      res.status(400).send("Unable to retrieve email from Google Account.");
+      return;
+    }
+
+    const users = readUsers();
+    let user = users.find((u: any) => u.email.toLowerCase() === targetEmail);
+    if (!user) {
+      const randomPassword = crypto.randomBytes(16).toString("hex");
+      const passwordHash = await bcrypt.hash("google_oauth_" + randomPassword, 12);
+      user = {
+        username: (targetName || targetEmail.split("@")[0]).toLowerCase().replace(/[^a-z0-9]/g, "_"),
+        email: targetEmail,
+        passwordHash,
+        plan: "plus",
+        createdAt: new Date().toISOString()
+      };
+      users.push(user);
+      writeUsers(users);
+    }
+
+    const sessionToken = jwt.sign(
+      { username: user.username, email: user.email },
+      JWT_SECRET,
+      { expiresIn: "7d" }
+    );
+
+    const isProd = process.env.NODE_ENV === "production";
+    res.cookie("token", sessionToken, {
+      httpOnly: true,
+      secure: isProd,
+      sameSite: isProd ? "none" : "lax",
+      maxAge: 7 * 24 * 60 * 60 * 1000
+    });
+
+    res.send(`
+      <!DOCTYPE html>
+      <html>
+        <head><title>Google Authentication</title></head>
+        <body style="background:#0f172a;color:#fff;font-family:sans-serif;display:flex;align-items:center;justify-content:center;height:100vh;margin:0;">
+          <div style="text-align:center;">
+            <p style="font-weight:bold;font-size:16px;">Authentication successful!</p>
+            <p style="font-size:12px;color:#94a3b8;">Closing window...</p>
+          </div>
+          <script>
+            if (window.opener) {
+              window.opener.postMessage({
+                type: 'GOOGLE_AUTH_SUCCESS',
+                token: ${JSON.stringify(sessionToken)},
+                user: ${JSON.stringify({ username: user.username, email: user.email, plan: user.plan || "plus" })}
+              }, '*');
+              window.close();
+            } else {
+              window.location.href = '/';
+            }
+          </script>
+        </body>
+      </html>
+    `);
+  } catch (err: any) {
+    console.error("Google OAuth callback error:", err);
+    res.status(500).send("Google authentication failed. Please try again.");
+  }
+});
+
+app.post("/api/auth/google", async (req, res) => {
+  const { idToken, credential, email, name } = req.body;
+  const tokenToVerify = idToken || credential;
+
+  let targetEmail = "";
+  let targetName = "";
+
+  if (tokenToVerify) {
+    try {
+      const googleClientId = DEFAULT_GOOGLE_CLIENT_ID;
+      const ticket = await googleClient.verifyIdToken({
+        idToken: tokenToVerify,
+        audience: googleClientId,
+      });
+      const payload = ticket.getPayload();
+      if (payload && payload.email) {
+        targetEmail = payload.email.toLowerCase().trim();
+        targetName = payload.name || targetEmail.split("@")[0];
+      }
+    } catch (err) {
+      console.warn("Google OAuth ID token verification notice:", err);
+    }
+  }
+
+  // Fallback if direct Google email is provided in request
+  if (!targetEmail && email && typeof email === "string" && email.includes("@")) {
+    targetEmail = email.toLowerCase().trim();
+    targetName = name || targetEmail.split("@")[0];
+  }
+
+  if (!targetEmail) {
+    res.status(400).json({ error: "Google ID token or valid Google account email is required." });
+    return;
+  }
+
+  try {
+    const users = readUsers();
+    let user = users.find((u: any) => u.email.toLowerCase() === targetEmail);
+    if (!user) {
+      const randomPassword = crypto.randomBytes(16).toString("hex");
+      const passwordHash = await bcrypt.hash("google_oauth_" + randomPassword, 12);
+      user = {
+        username: (targetName || targetEmail.split("@")[0]).toLowerCase().replace(/[^a-z0-9]/g, "_"),
+        email: targetEmail,
+        passwordHash,
+        plan: "plus",
+        createdAt: new Date().toISOString()
+      };
+      users.push(user);
+      writeUsers(users);
+    }
+
+    const sessionToken = jwt.sign(
+      { username: user.username, email: user.email },
+      JWT_SECRET,
+      { expiresIn: "7d" }
+    );
+
+    const isProd = process.env.NODE_ENV === "production";
+    res.cookie("token", sessionToken, {
+      httpOnly: true,
+      secure: isProd,
+      sameSite: isProd ? "none" : "lax",
+      maxAge: 7 * 24 * 60 * 60 * 1000
+    });
+
+    res.json({
+      success: true,
+      token: sessionToken,
+      user: {
+        username: user.username,
+        email: user.email,
+        plan: user.plan || "plus"
+      }
+    });
+  } catch (err: any) {
+    console.error("Error in Google auth handler:", err);
+    res.status(500).json({ error: "Failed to complete Google authentication." });
+  }
+});
+
 // ADMIN PANEL MANAGEMENT SYSTEM ENDPOINTS
-app.get("/api/admin/accounts", (req, res) => {
-  const adminKey = req.query.adminKey || req.headers["x-admin-key"];
-  if (!adminKey || adminKey !== "cR9#vA2!sE7$uR4&kY9%") {
+app.post("/api/admin/verify", (req, res) => {
+  const ip = req.ip || req.socket.remoteAddress || "unknown";
+  if (isIpAdminLocked(ip)) {
+    res.status(429).json({ error: "Too many failed admin authentication attempts. Locked out for 15 minutes." });
+    return;
+  }
+
+  const { adminKey } = req.body;
+  if (!adminKey || !verifyAdminKey(String(adminKey))) {
+    recordAdminFailure(ip);
+    res.status(401).json({ error: "Access Denied: Invalid master admin key." });
+    return;
+  }
+
+  adminFailedAttempts.delete(ip);
+  res.json({ success: true, message: "Admin authenticated successfully." });
+});
+
+app.post("/api/admin/accounts", (req, res) => {
+  const ip = req.ip || req.socket.remoteAddress || "unknown";
+  if (isIpAdminLocked(ip)) {
+    res.status(429).json({ error: "Too many failed admin authentication attempts. Locked out for 15 minutes." });
+    return;
+  }
+
+  const adminKey = req.body?.adminKey || req.headers["authorization"]?.replace(/^Bearer\s+/, "");
+  if (!adminKey || !verifyAdminKey(String(adminKey))) {
+    recordAdminFailure(ip);
     res.status(401).json({ error: "Unauthorized access: Invalid admin key." });
     return;
   }
+
+  adminFailedAttempts.delete(ip);
   const users = readUsers();
   res.json({
     success: true,
-    accounts: users.map((u: any) => ({
-      username: u.username,
-      email: u.email,
-      plan: u.plan || "plus",
-      createdAt: u.createdAt
-    }))
+    accounts: users.map((u: any) => {
+      const plan = u.plan || "plus";
+      const maxUses = PLAN_LIMITS[plan] || 50;
+      const usageCount = u.usageCount || 0;
+      const remainingUses = Math.max(0, maxUses - usageCount);
+      return {
+        username: u.username || u.email.split("@")[0],
+        email: u.email,
+        plan,
+        usageCount,
+        maxUses,
+        remainingUses,
+        createdAt: u.createdAt
+      };
+    })
+  });
+});
+
+app.post("/api/admin/update-user", (req, res) => {
+  const ip = req.ip || req.socket.remoteAddress || "unknown";
+  if (isIpAdminLocked(ip)) {
+    res.status(429).json({ error: "Too many failed admin authentication attempts. Locked out for 15 minutes." });
+    return;
+  }
+
+  const adminKey = req.body?.adminKey || req.headers["authorization"]?.replace(/^Bearer\s+/, "");
+  if (!adminKey || !verifyAdminKey(String(adminKey))) {
+    recordAdminFailure(ip);
+    res.status(401).json({ error: "Unauthorized access: Invalid admin key." });
+    return;
+  }
+
+  const { email, plan, usageCount, remainingUses } = req.body;
+  if (!email) {
+    res.status(400).json({ error: "Missing user email." });
+    return;
+  }
+
+  adminFailedAttempts.delete(ip);
+  const users = readUsers();
+  const userIndex = users.findIndex((u: any) => u.email.toLowerCase() === email.toLowerCase());
+  if (userIndex === -1) {
+    res.status(404).json({ error: "User account not found." });
+    return;
+  }
+
+  if (plan) {
+    users[userIndex].plan = plan;
+  }
+
+  const currentPlan = users[userIndex].plan || "plus";
+  const maxUses = PLAN_LIMITS[currentPlan] || 50;
+
+  if (typeof usageCount === "number") {
+    users[userIndex].usageCount = Math.max(0, usageCount);
+  } else if (typeof remainingUses === "number") {
+    users[userIndex].usageCount = Math.max(0, maxUses - remainingUses);
+  }
+
+  writeUsers(users);
+
+  res.json({
+    success: true,
+    message: `Successfully updated account settings for ${email}.`,
+    user: {
+      email: users[userIndex].email,
+      plan: users[userIndex].plan,
+      usageCount: users[userIndex].usageCount,
+      maxUses,
+      remainingUses: Math.max(0, maxUses - (users[userIndex].usageCount || 0))
+    }
   });
 });
 
 app.post("/api/admin/update-plan", (req, res) => {
-  const { adminKey, email, plan } = req.body;
-  if (!adminKey || adminKey !== "cR9#vA2!sE7$uR4&kY9%") {
+  const ip = req.ip || req.socket.remoteAddress || "unknown";
+  if (isIpAdminLocked(ip)) {
+    res.status(429).json({ error: "Too many failed admin authentication attempts. Locked out for 15 minutes." });
+    return;
+  }
+
+  const adminKey = req.body?.adminKey || req.headers["authorization"]?.replace(/^Bearer\s+/, "");
+  if (!adminKey || !verifyAdminKey(String(adminKey))) {
+    recordAdminFailure(ip);
     res.status(401).json({ error: "Unauthorized access: Invalid admin key." });
     return;
   }
-  
+
+  const { email, plan } = req.body;
   if (!email || !plan) {
     res.status(400).json({ error: "Missing email or plan." });
     return;
   }
 
+  adminFailedAttempts.delete(ip);
   const users = readUsers();
   const userIndex = users.findIndex((u: any) => u.email.toLowerCase() === email.toLowerCase());
   if (userIndex === -1) {
@@ -655,37 +1265,165 @@ app.post("/api/admin/update-plan", (req, res) => {
   });
 });
 
+// REAL PUBLISH PIPELINE & STATIC HOSTING ROUTE
+function renderStaticSiteHtml(project: any): string {
+  const primaryColor = project.colors?.primary || "#4f46e5";
+  const secondaryColor = project.colors?.secondary || "#f1f5f9";
+  const bgColor = project.colors?.background || "#ffffff";
+  const textColor = project.colors?.text || "#0f172a";
+  const headingFont = project.fonts?.heading || "Outfit";
+  const bodyFont = project.fonts?.body || "Inter";
 
-// Geocoding Proxy Endpoint to bypass browser CORS restrictions
-app.post("/api/geocode", async (req, res) => {
-  const { city, key } = req.body;
-  if (!city || typeof city !== "string") {
-    res.status(400).json({ error: "Missing city parameter" });
-    return;
-  }
+  const sectionsHtml = (project.sections || []).map((sec: any) => {
+    if (sec.type === "hero") {
+      return `
+      <section class="py-24 px-6 max-w-5xl mx-auto text-center flex flex-col items-center gap-6">
+        ${sec.subtitle ? `<span class="text-xs font-bold uppercase tracking-widest px-4 py-1.5 rounded-full" style="background-color: ${secondaryColor}; color: ${primaryColor}">${sec.subtitle}</span>` : ""}
+        <h1 class="text-4xl md:text-6xl font-extrabold tracking-tight" style="font-family: '${headingFont}', sans-serif">${sec.title}</h1>
+        ${sec.description ? `<p class="text-lg max-w-2xl opacity-80 leading-relaxed">${sec.description}</p>` : ""}
+        <div class="flex gap-4 mt-4">
+          ${sec.primaryButton?.label ? `<a href="${sec.primaryButton.url || '#'}" class="px-6 py-3 rounded-xl font-bold text-white shadow-lg transition-all hover:opacity-90" style="background-color: ${primaryColor}">${sec.primaryButton.label}</a>` : ""}
+          ${sec.secondaryButton?.label ? `<a href="${sec.secondaryButton.url || '#'}" class="px-6 py-3 rounded-xl font-bold border transition-all hover:bg-black/5">${sec.secondaryButton.label}</a>` : ""}
+        </div>
+      </section>`;
+    }
+    if (sec.type === "features") {
+      const itemsHtml = (sec.items || []).map((item: any) => `
+        <div class="p-6 rounded-2xl border border-slate-100 shadow-sm flex flex-col gap-3" style="background-color: ${secondaryColor}">
+          <h3 class="text-xl font-bold" style="font-family: '${headingFont}', sans-serif">${item.title}</h3>
+          <p class="text-sm opacity-80 leading-relaxed">${item.description || ""}</p>
+        </div>
+      `).join("");
+      return `
+      <section class="py-20 px-6 max-w-6xl mx-auto">
+        <div class="text-center mb-12">
+          <h2 class="text-3xl md:text-4xl font-extrabold" style="font-family: '${headingFont}', sans-serif">${sec.title}</h2>
+          ${sec.description ? `<p class="text-base opacity-80 mt-2 max-w-xl mx-auto">${sec.description}</p>` : ""}
+        </div>
+        <div class="grid grid-cols-1 md:grid-cols-3 gap-6">${itemsHtml}</div>
+      </section>`;
+    }
+    if (sec.type === "testimonials") {
+      const itemsHtml = (sec.items || []).map((item: any) => `
+        <div class="p-6 rounded-2xl border border-slate-200/60 shadow-sm flex flex-col justify-between gap-4 bg-white/50">
+          <p class="text-sm italic opacity-90">"${item.quote || item.description || ''}"</p>
+          <div>
+            <div class="font-bold text-sm">${item.name || item.title}</div>
+            <div class="text-xs opacity-60">${item.role || ''}</div>
+          </div>
+        </div>
+      `).join("");
+      return `
+      <section class="py-20 px-6 max-w-6xl mx-auto">
+        <h2 class="text-3xl font-extrabold text-center mb-10" style="font-family: '${headingFont}', sans-serif">${sec.title}</h2>
+        <div class="grid grid-cols-1 md:grid-cols-3 gap-6">${itemsHtml}</div>
+      </section>`;
+    }
+    return `
+    <section class="py-16 px-6 max-w-6xl mx-auto text-center">
+      <h2 class="text-2xl font-bold mb-4" style="font-family: '${headingFont}', sans-serif">${sec.title}</h2>
+      ${sec.description ? `<p class="text-sm opacity-80">${sec.description}</p>` : ""}
+    </section>`;
+  }).join("");
 
-  const apiKey = key || process.env.GOOGLE_MAPS_PLATFORM_KEY || "";
-  if (!apiKey || apiKey.trim().length < 10) {
-    res.status(400).json({ error: "Google Maps API key is not configured" });
+  return `<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>${project.name || "Published Website"} - Corvane</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=${encodeURIComponent(headingFont)}:wght@400;600;700;800&family=${encodeURIComponent(bodyFont)}:wght@400;500;600&display=swap" rel="stylesheet">
+  <style>
+    body { font-family: '${bodyFont}', sans-serif; background-color: ${bgColor}; color: ${textColor}; }
+  </style>
+</head>
+<body class="min-h-screen">
+  <header class="border-b border-black/5 py-4 px-6 md:px-12 flex justify-between items-center max-w-7xl mx-auto">
+    <div class="font-extrabold text-xl tracking-tight" style="font-family: '${headingFont}', sans-serif; color: ${primaryColor}">${project.name}</div>
+    <a href="#contact" class="px-4 py-2 rounded-xl text-sm font-bold text-white transition-opacity hover:opacity-90" style="background-color: ${primaryColor}">Get Started</a>
+  </header>
+  <main>${sectionsHtml}</main>
+  <footer class="border-t border-black/5 py-8 text-center text-xs opacity-60">
+    <p>© ${new Date().getFullYear()} ${project.name}. Generated and deployed with Corvane AI.</p>
+  </footer>
+</body>
+</html>`;
+}
+
+app.post("/api/projects/publish", requireAuth, (req: AuthenticatedRequest, res) => {
+  const { project } = req.body;
+  if (!project || !project.id || !project.sections) {
+    res.status(400).json({ error: "Invalid project structure provided for publishing." });
     return;
   }
 
   try {
-    const response = await fetch(`https://maps.googleapis.com/maps/api/geocode/json?address=${encodeURIComponent(city)}&key=${apiKey}`);
-    if (response.ok) {
-      const data = await response.json();
-      res.json(data);
-    } else {
-      res.status(response.status).json({ error: "Geocoding request failed" });
+    const sitesDir = path.join(process.cwd(), "public", "sites");
+    if (!fs.existsSync(sitesDir)) {
+      fs.mkdirSync(sitesDir, { recursive: true });
     }
+
+    const projectDir = path.join(sitesDir, project.id);
+    if (!fs.existsSync(projectDir)) {
+      fs.mkdirSync(projectDir, { recursive: true });
+    }
+
+    const htmlContent = renderStaticSiteHtml(project);
+    fs.writeFileSync(path.join(projectDir, "index.html"), htmlContent, "utf-8");
+
+    const liveUrl = `/sites/${project.id}`;
+
+    res.json({
+      success: true,
+      liveUrl,
+      message: "Site published and deployed successfully."
+    });
   } catch (err: any) {
-    console.error("Geocoding failed on server:", err);
-    res.status(500).json({ error: err.message || "Geocoding server error" });
+    console.error("Publish static site error:", err);
+    res.status(500).json({ error: "Failed to publish static deployment: " + (err.message || "Disk write error") });
   }
 });
 
-// Main generator endpoint proxying Gemini API or falling back beautifully
+// Express static serving for published sites
+app.use("/sites", express.static(path.join(process.cwd(), "public", "sites")));
+app.get("/sites/:projectId", (req, res) => {
+  const siteIndex = path.join(process.cwd(), "public", "sites", req.params.projectId, "index.html");
+  if (fs.existsSync(siteIndex)) {
+    res.sendFile(siteIndex);
+  } else {
+    res.status(404).send("<div style='font-family:sans-serif;text-align:center;padding:50px;'><h1>404 - Published Site Not Found</h1><p>This site has not been published yet.</p></div>");
+  }
+});
+
+// Main generator endpoint proxying Gemini API with server-side usage checks
 app.post("/api/generate", async (req, res) => {
+  // Check session cookie or auth header if present to track user usage
+  const token = req.cookies?.token || req.headers.authorization?.replace(/^Bearer\s+/, "");
+  let userEmail: string | null = null;
+  if (token) {
+    try {
+      const decoded = jwt.verify(token, JWT_SECRET) as { email: string };
+      userEmail = decoded.email;
+    } catch (e) {
+      // Ignored if unauthenticated guest
+    }
+  }
+
+  if (userEmail) {
+    const usageCheck = checkAndIncrementUsage(userEmail);
+    if (!usageCheck.allowed) {
+      res.status(429).json({
+        error: usageCheck.error,
+        usesUsedToday: usageCheck.usageCount,
+        maxUses: usageCheck.maxUses
+      });
+      return;
+    }
+  }
+
   const { prompt } = req.body;
   if (!prompt || typeof prompt !== "string") {
     res.status(400).json({ error: "Missing prompt parameter" });

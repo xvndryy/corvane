@@ -2,8 +2,29 @@
   {
     "username": "agency_creator",
     "email": "guest@example.com",
-    "passwordHash": "b7b591610fda4242320089ee2067a469593f3aca21276334aea38d4459f2ec2d",
+    "passwordHash": "$2b$12$QbN3xWdY2BEAtImReCspmOofHH.uEpK6Xp8Hqbp6wRyhALl4KM3rO",
     "plan": "plus",
     "createdAt": "2026-07-19T23:43:53.880Z"
+  },
+  {
+    "username": "xvndry",
+    "email": "yes@gmail.com",
+    "passwordHash": "$2b$12$pxD4RHJjhv8wHzSfs2ZoX.HkKZJVZBtocEQBnIFl8MmM2G55WJXt6",
+    "plan": "plus",
+    "createdAt": "2026-07-22T12:30:49.073Z"
+  },
+  {
+    "username": "xvndryyyy",
+    "email": "xvndry@gmail.com",
+    "passwordHash": "$2b$12$Uef7EaBVLbWP7L1LgtyPkO5xBtH4N.3E7kjzWmr4XbUWH8cacsW5.",
+    "plan": "plus",
+    "createdAt": "2026-07-22T12:31:30.019Z"
+  },
+  {
+    "username": "andrija_gasic",
+    "email": "gasicandrija7@gmail.com",
+    "passwordHash": "$2b$12$L5FS3FWVpwWU8CxEbT/pW.qc2k7juqc2JST/dWNL2HUQ7c21Xx4mG",
+    "plan": "plus",
+    "createdAt": "2026-07-22T12:33:17.175Z"
   }
 ]

@@ -358,7 +358,7 @@ You can use this workspace to style, rewrite, or restructure your website using 
 
   const handleDeleteSection = (id: string) => {
     if (project.sections.length <= 2) {
-      alert("A website requires at least 2 sections.");
+      showToast("A website requires at least 2 sections to remove one.");
       return;
     }
     const filtered = project.sections.filter(s => s.id !== id);
@@ -370,17 +370,38 @@ You can use this workspace to style, rewrite, or restructure your website using 
     if (selectedSectionId === id) setSelectedSectionId(null);
   };
 
-  const handlePublish = () => {
+  const [toastMsg, setToastMsg] = useState<string | null>(null);
+  const showToast = (msg: string) => {
+    setToastMsg(msg);
+    setTimeout(() => setToastMsg(null), 4000);
+  };
+
+  const handlePublish = async () => {
     setPublishStatus('publishing');
-    setTimeout(() => {
+    try {
+      const response = await fetch("/api/projects/publish", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ project })
+      });
+      const data = await response.json();
+      if (!response.ok) {
+        throw new Error(data.error || "Failed to publish site static deployment.");
+      }
       setPublishStatus('published');
-      onUpdateProject({
+      const updatedProj: Project = {
         ...project,
         status: 'published',
         domain: customDomain,
+        liveUrl: data.liveUrl,
         updatedAt: new Date().toISOString()
-      });
-    }, 1500);
+      };
+      onUpdateProject(updatedProj);
+      showToast("🚀 Site deployed successfully! Click 'View Live' to open.");
+    } catch (err: any) {
+      setPublishStatus('draft');
+      showToast("❌ Deployment Error: " + (err.message || "Failed to publish site."));
+    }
   };
 
   // Generate copy snippet code
@@ -1098,6 +1119,18 @@ export default function GeneratedLandingPage() {
             Code
           </button>
           
+          {(project.liveUrl || publishStatus === 'published') && (
+            <a
+              href={project.liveUrl || `/sites/${project.id}`}
+              target="_blank"
+              rel="noopener noreferrer"
+              className="bg-emerald-600 hover:bg-emerald-500 text-white px-3 py-2 rounded-xl text-xs font-bold flex items-center gap-1.5 transition-all shadow-sm"
+            >
+              <Globe className="w-3.5 h-3.5" />
+              View Live
+            </a>
+          )}
+
           <button
             id="builder-publish-btn"
             onClick={handlePublish}
@@ -1112,7 +1145,7 @@ export default function GeneratedLandingPage() {
             ) : publishStatus === 'published' ? (
               <>
                 <Check className="w-3.5 h-3.5" />
-                Live on Web
+                Redeploy
               </>
             ) : (
               <>
@@ -1123,6 +1156,13 @@ export default function GeneratedLandingPage() {
           </button>
         </div>
       </header>
+
+      {/* Toast Notification Banner */}
+      {toastMsg && (
+        <div className="fixed top-16 right-6 z-50 bg-slate-900 text-white border border-slate-700 px-5 py-3.5 rounded-2xl shadow-2xl text-xs font-semibold animate-in slide-in-from-top-4 duration-300 flex items-center gap-2">
+          <span>{toastMsg}</span>
+        </div>
+      )}
 
       {/* Main Split Layout */}
       <div className="flex-1 flex flex-col md:flex-row overflow-hidden">
@@ -1689,7 +1729,7 @@ export default function GeneratedLandingPage() {
                     });
                   }
                   setBottomPrompt("");
-                  alert(`AI Command Applied: Adjusted global styles based on "${cmd}"!`);
+                  showToast(`✨ AI Command Applied: Adjusted global styles based on "${cmd}"!`);
                 }
               }}
               className="flex-1 bg-transparent text-xs text-slate-800 placeholder:text-slate-400 focus:outline-none py-1 px-1"
@@ -1716,7 +1756,7 @@ export default function GeneratedLandingPage() {
                   });
                 }
                 setBottomPrompt("");
-                alert(`AI Command Applied: Adjusted global styles based on "${cmd}"!`);
+                showToast(`✨ AI Command Applied: Adjusted global styles based on "${cmd}"!`);
               }}
               className="bg-indigo-600 hover:bg-indigo-500 text-white font-bold text-[10px] uppercase tracking-wider px-3 py-1.5 rounded-xl transition-all cursor-pointer flex-shrink-0"
             >

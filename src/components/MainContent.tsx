@@ -60,8 +60,8 @@ interface MainContentProps {
   setGoogleMapsKey: (k: string) => void;
   initialPrompt?: string;
   clearInitialPrompt?: () => void;
-  receivingMethod: { type: 'stripe' | 'bank' | 'paypal'; details: string };
-  setReceivingMethod: (m: { type: 'stripe' | 'bank' | 'paypal'; details: string }) => void;
+  receivingMethod: { type: 'bank' | 'paypal'; details: string };
+  setReceivingMethod: (m: { type: 'bank' | 'paypal'; details: string }) => void;
 }
 
 interface Lead {
@@ -217,23 +217,21 @@ export default function MainContent({
       return cityDict[normalized];
     }
 
-    if (apiKey && apiKey.trim().length > 10) {
-      try {
-        const response = await fetch('/api/geocode', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ city, key: apiKey })
-        });
-        if (response.ok) {
-          const data = await response.json();
-          if (data.results && data.results[0]?.geometry?.location) {
-            const loc = data.results[0].geometry.location;
-            return { lat: loc.lat, lng: loc.lng };
-          }
+    try {
+      const response = await fetch('/api/geocode', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ city })
+      });
+      if (response.ok) {
+        const data = await response.json();
+        if (data.results && data.results[0]?.geometry?.location) {
+          const loc = data.results[0].geometry.location;
+          return { lat: loc.lat, lng: loc.lng };
         }
-      } catch (err) {
-        console.error("Geocoding fetch failed:", err);
       }
+    } catch (err) {
+      console.error("Geocoding fetch failed:", err);
     }
 
     // Deterministic hashing fallback for other cities
@@ -483,11 +481,18 @@ export default function MainContent({
     }
   };
 
+  const [activeLesson, setActiveLesson] = useState<{ title: string; subtitle: string; content: string; keyTakeaways: string[] } | null>(null);
+  const [mainToast, setMainToast] = useState<string | null>(null);
+  const showToast = (msg: string) => {
+    setMainToast(msg);
+    setTimeout(() => setMainToast(null), 4000);
+  };
+
   // Create real-time Invoice
   const handleCreateInvoice = (e: React.FormEvent) => {
     e.preventDefault();
     if (plan === 'rookie') {
-      alert("Invoicing features are unavailable on the Rookie free plan. Upgrade in Settings!");
+      showToast("Invoicing features require a Core or higher subscription plan. Upgrade in Settings!");
       return;
     }
     if (!invoiceClient || !invoiceAmount) return;
@@ -515,7 +520,7 @@ export default function MainContent({
   const handleGenerateFinanceEmail = async (e: React.FormEvent) => {
     e.preventDefault();
     if (plan === 'rookie') {
-      alert("AI Outreach Email generator is unavailable on the Rookie free plan. Upgrade in Settings!");
+      showToast("AI Outreach Email generator is locked on Rookie free plan. Upgrade in Settings!");
       return;
     }
     if (!clientEmail || !businessType) return;
@@ -1774,8 +1779,18 @@ export default function MainContent({
                     </p>
                   </div>
                   <button 
-                    onClick={() => alert("Launching Chapter 1: Visual Outreach Masterclass...")}
-                    className="text-xs text-indigo-600 font-bold flex items-center gap-1 hover:translate-x-0.5 transition-transform self-start"
+                    onClick={() => setActiveLesson({
+                      title: "Visual Outreach Masterclass",
+                      subtitle: "Chapter 1 • Cold Client Conversion",
+                      content: "In this masterclass, you will learn how to turn cold local business leads into paying clients by building tailored visual previews before sending your initial pitch message.",
+                      keyTakeaways: [
+                        "Scan local business websites and identify missing mobile responsiveness",
+                        "Generate a 30-second live Corvane preview link using AI templates",
+                        "Send a short personalized email highlighting 2 actionable fixes",
+                        "Include your Corvane live preview link to demonstrate instant value"
+                      ]
+                    })}
+                    className="text-xs text-indigo-600 font-bold flex items-center gap-1 hover:translate-x-0.5 transition-transform self-start cursor-pointer"
                   >
                     Read Guide <ArrowRight className="w-3.5 h-3.5" />
                   </button>
@@ -1795,8 +1810,18 @@ export default function MainContent({
                     </p>
                   </div>
                   <button 
-                    onClick={() => alert("Launching Chapter 2: The Art of the Headline...")}
-                    className="text-xs text-indigo-600 font-bold flex items-center gap-1 hover:translate-x-0.5 transition-transform self-start"
+                    onClick={() => setActiveLesson({
+                      title: "The Art of High-Converting Copywriting",
+                      subtitle: "Chapter 2 • Messaging & Conversion",
+                      content: "Learn how to write outcome-driven landing page headlines that immediately capture visitor attention and drive high conversion rates.",
+                      keyTakeaways: [
+                        "Focus headlines on client business outcomes, not product features",
+                        "Use clear social proof badges above the fold",
+                        "Keep call-to-action buttons visible on every screen fold",
+                        "Eliminate jargon and speak directly to customer pain points"
+                      ]
+                    })}
+                    className="text-xs text-indigo-600 font-bold flex items-center gap-1 hover:translate-x-0.5 transition-transform self-start cursor-pointer"
                   >
                     Watch Video <ArrowRight className="w-3.5 h-3.5" />
                   </button>
@@ -1837,8 +1862,18 @@ export default function MainContent({
                     </p>
                   </div>
                   <button 
-                    onClick={() => alert("Launching Chapter 3: High-Ticket Contract Templates...")}
-                    className="text-xs text-indigo-600 font-bold flex items-center gap-1 hover:translate-x-0.5 transition-transform self-start relative z-10"
+                    onClick={() => setActiveLesson({
+                      title: "High-Ticket Contract & Scaling Blueprint",
+                      subtitle: "Chapter 3 • $10K/Mo Agency Scaling",
+                      content: "Complete guide to positioning high-ticket recurring retainer agreements, delegating execution, and closing $2,500+ monthly client retainers.",
+                      keyTakeaways: [
+                        "Structure $2,500/mo website maintenance & SEO service packages",
+                        "Use standardized master service agreement contract templates",
+                        "Automate monthly client reports with automated metric tracking",
+                        "Build a scalable referral incentive loop with existing business clients"
+                      ]
+                    })}
+                    className="text-xs text-indigo-600 font-bold flex items-center gap-1 hover:translate-x-0.5 transition-transform self-start relative z-10 cursor-pointer"
                   >
                     Open Masterclass Guide <ArrowRight className="w-3.5 h-3.5" />
                   </button>
@@ -1960,16 +1995,15 @@ export default function MainContent({
                 </span>
               </div>
               <p className="font-semibold text-slate-500 text-[11px] leading-relaxed">
-                {receivingMethod.type === 'stripe' && `Funds settled directly via connected Stripe Express account:`}
                 {receivingMethod.type === 'bank' && `Settled directly to Bank Wire routing coordinates:`}
                 {receivingMethod.type === 'paypal' && `Billed directly to PayPal merchant gateway:`}
                 <span className="block font-mono text-[10px] text-slate-800 font-bold bg-white px-2.5 py-1.5 rounded-xl mt-1 border border-slate-150 break-all leading-tight">
-                  {receivingMethod.details || 'connect.stripe.com/express/acct_1Nv8Ym9sJ'}
+                  {receivingMethod.details || 'Bank: Chase Bank • ACCT: 9812-4829-12'}
                 </span>
               </p>
               
               {/* If the user entered a live link, give the client option to click it */}
-              {(receivingMethod.details.includes('http') || receivingMethod.details.includes('stripe.com') || receivingMethod.details.includes('paypal.me')) && (
+              {(receivingMethod.details.includes('http') || receivingMethod.details.includes('paypal.me')) && (
                 <a
                   href={receivingMethod.details.startsWith('http') ? receivingMethod.details : `https://${receivingMethod.details}`}
                   target="_blank"
@@ -1988,7 +2022,7 @@ export default function MainContent({
                 onSubmit={async (e) => {
                   e.preventDefault();
                   if (!checkoutCard || !checkoutExpiry || !checkoutCvv || !checkoutName) {
-                    alert("Please fill out all billing credentials.");
+                    showToast("Please fill out all payment details.");
                     return;
                   }
                   setIsProcessingPayment(true);
@@ -2148,6 +2182,69 @@ export default function MainContent({
           </div>
         </div>
       )}
+      {/* Interactive Lesson Masterclass Modal */}
+      {activeLesson && (
+        <div className="fixed inset-0 bg-slate-950/70 backdrop-blur-sm z-50 flex items-center justify-center p-4 animate-in fade-in duration-200">
+          <div className="bg-white rounded-3xl max-w-lg w-full border border-slate-200 shadow-2xl p-6 relative flex flex-col gap-4">
+            <div className="flex justify-between items-start">
+              <div>
+                <span className="text-[10px] font-extrabold uppercase tracking-widest text-indigo-600 bg-indigo-50 px-3 py-1 rounded-full">
+                  {activeLesson.subtitle}
+                </span>
+                <h3 className="font-display font-extrabold text-xl text-slate-900 mt-2">
+                  {activeLesson.title}
+                </h3>
+              </div>
+              <button 
+                onClick={() => setActiveLesson(null)}
+                className="w-8 h-8 rounded-full bg-slate-100 hover:bg-slate-200 text-slate-500 flex items-center justify-center text-sm font-bold transition-colors cursor-pointer"
+              >
+                ✕
+              </button>
+            </div>
+
+            <p className="text-xs text-slate-600 leading-relaxed font-medium bg-slate-50 p-4 rounded-2xl border border-slate-100">
+              {activeLesson.content}
+            </p>
+
+            <div>
+              <h4 className="text-xs font-extrabold text-slate-800 uppercase tracking-wider mb-2">
+                Key Actionable Steps
+              </h4>
+              <ul className="flex flex-col gap-2">
+                {activeLesson.keyTakeaways.map((item, idx) => (
+                  <li key={idx} className="flex gap-2.5 items-start text-xs font-semibold text-slate-700">
+                    <div className="w-5 h-5 rounded-full bg-emerald-50 text-emerald-600 border border-emerald-200 flex items-center justify-center shrink-0 text-[10px] font-bold mt-0.5">
+                      ✓
+                    </div>
+                    <span>{item}</span>
+                  </li>
+                ))}
+              </ul>
+            </div>
+
+            <div className="flex gap-3 mt-2">
+              <button 
+                onClick={() => setActiveLesson(null)}
+                className="flex-1 bg-indigo-600 hover:bg-indigo-500 text-white font-bold text-xs py-3 rounded-xl transition-all shadow-md cursor-pointer text-center"
+              >
+                Mark Masterclass Completed
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Main Content Toast Notification */}
+      {mainToast && (
+        <div className="fixed bottom-6 right-6 z-[999999] bg-slate-900 text-white border border-slate-700 rounded-2xl p-4 shadow-2xl flex items-center gap-3 max-w-md animate-in slide-in-from-bottom-5 duration-200">
+          <div className="w-8 h-8 rounded-xl bg-indigo-500/20 text-indigo-400 border border-indigo-500/30 flex items-center justify-center shrink-0 font-bold text-xs">
+            ✓
+          </div>
+          <p className="text-xs font-semibold leading-snug">{mainToast}</p>
+        </div>
+      )}
+
         </motion.div>
       </AnimatePresence>
     </main>
