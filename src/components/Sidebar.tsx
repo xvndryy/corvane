@@ -46,7 +46,7 @@ export default function Sidebar({ activeTab, onTabChange, userEmail, plan, usesU
 
   const menuItems = [
     { id: 'dashboard' as SidebarTab, label: 'Dashboard', icon: LayoutDashboard },
-    { id: 'builder' as SidebarTab, label: 'Builder', icon: Paintbrush },
+    { id: 'builder' as SidebarTab, label: 'Web Builder', icon: Paintbrush },
     { id: 'leads' as SidebarTab, label: 'Lead Finder', icon: Search },
     { id: 'finance' as SidebarTab, label: 'Finance', icon: CreditCard },
     { id: 'university' as SidebarTab, label: 'University', icon: GraduationCap },

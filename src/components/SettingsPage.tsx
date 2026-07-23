@@ -30,6 +30,8 @@ interface SettingsPageProps {
   setPlan: (p: 'rookie' | 'core' | 'plus' | 'ultimate') => void;
   googleMapsKey: string;
   setGoogleMapsKey: (k: string) => void;
+  placesApiKey?: string;
+  setPlacesApiKey?: (k: string) => void;
   receivingMethod: { type: 'bank' | 'paypal'; details: string };
   setReceivingMethod: (m: { type: 'bank' | 'paypal'; details: string }) => void;
 }
@@ -64,6 +66,8 @@ export default function SettingsPage({
   setPlan, 
   googleMapsKey, 
   setGoogleMapsKey,
+  placesApiKey = "",
+  setPlacesApiKey = () => {},
   receivingMethod,
   setReceivingMethod
 }: SettingsPageProps) {
@@ -75,6 +79,20 @@ export default function SettingsPage({
   const [profileEmail, setProfileEmail] = useState("alex@corvane.co");
   const [timezone, setTimezone] = useState("Europe/Belgrade");
   const [language, setLanguage] = useState("English (US)");
+
+  // Opt-in Dark Mode State (default false)
+  const [darkMode, setDarkMode] = useState<boolean>(() => {
+    return localStorage.getItem("corvane_dark_mode") === "true";
+  });
+
+  useEffect(() => {
+    if (darkMode) {
+      document.documentElement.classList.add("dark");
+    } else {
+      document.documentElement.classList.remove("dark");
+    }
+    localStorage.setItem("corvane_dark_mode", String(darkMode));
+  }, [darkMode]);
 
   // Avatar file upload states
   const [avatarUrl, setAvatarUrl] = useState<string | null>(() => {
@@ -491,6 +509,36 @@ export default function SettingsPage({
                   <option value="French">Français</option>
                   <option value="German">Deutsch</option>
                 </select>
+              </div>
+
+              {/* Opt-In Dark Theme Toggle */}
+              <div className="md:col-span-2 bg-slate-50/80 border border-slate-150 rounded-2xl p-4 flex items-center justify-between gap-4 mt-2">
+                <div className="flex flex-col">
+                  <div className="flex items-center gap-2">
+                    <span className="text-xs font-bold text-slate-800">Opt-In Dark Theme</span>
+                    <span className="text-[9px] font-bold text-indigo-600 bg-indigo-50 px-2 py-0.5 rounded-full uppercase">Opt-In Only</span>
+                  </div>
+                  <p className="text-[11px] text-slate-400 font-medium mt-0.5">
+                    Default theme is clean white. Toggle to switch workspace display to dark mode theme.
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => {
+                    const next = !darkMode;
+                    setDarkMode(next);
+                    showToast(next ? "Dark mode enabled." : "Default white canvas theme restored.");
+                  }}
+                  className={`relative inline-flex h-6 w-11 flex-shrink-0 cursor-pointer rounded-full border-2 border-transparent transition-colors duration-200 ease-in-out focus:outline-none ${
+                    darkMode ? "bg-indigo-600" : "bg-slate-200"
+                  }`}
+                >
+                  <span
+                    className={`pointer-events-none inline-block h-5 w-5 transform rounded-full bg-white shadow ring-0 transition duration-200 ease-in-out ${
+                      darkMode ? "translate-x-5" : "translate-x-0"
+                    }`}
+                  />
+                </button>
               </div>
 
             </div>
@@ -1214,21 +1262,57 @@ export default function SettingsPage({
 
             {/* Google maps platform token configuration */}
             <div className="border-t border-slate-100 pt-6">
-              <h3 className="text-xs font-bold text-slate-500 uppercase tracking-wide mb-3">Google Maps Platform Key</h3>
-              <div className="bg-[#F8FAFC] border border-slate-150 p-5 rounded-2xl flex flex-col items-stretch justify-between gap-5">
+              <h3 className="text-xs font-bold text-slate-500 uppercase tracking-wide mb-3">Google Maps & Places API Credentials</h3>
+              <div className="bg-[#F8FAFC] border border-slate-150 p-5 rounded-2xl flex flex-col items-stretch gap-5">
                 <div className="flex-1">
-                  <span className="text-[9px] font-extrabold text-indigo-600 uppercase tracking-widest block">MAPS & COORDS INTEGRATION</span>
+                  <div className="flex items-center justify-between">
+                    <span className="text-[9px] font-extrabold text-indigo-600 uppercase tracking-widest block">1. MAPS JAVASCRIPT API KEY (CLIENT-SIDE)</span>
+                    <span className="text-[10px] font-bold text-slate-400">Renders interactive Google Maps</span>
+                  </div>
                   <p className="text-xs text-slate-500 font-semibold mt-1 leading-relaxed">
-                    Set your own Maps Token here. We safely utilize this key on your client searches to render fully responsive maps.
+                    Used by the interactive Map view to display business pins and map tiles.
                   </p>
                   
                   <input 
                     type="password" 
                     value={googleMapsKey} 
                     onChange={(e) => setGoogleMapsKey(e.target.value)}
-                    className="mt-3 w-full bg-white border border-slate-200 rounded-xl px-3 py-2.5 text-xs font-semibold focus:outline-none focus:border-indigo-500 text-slate-700"
-                    placeholder="Secret GOOGLE_MAPS_PLATFORM_KEY"
+                    className="mt-2 w-full bg-white border border-slate-200 rounded-xl px-3 py-2.5 text-xs font-semibold focus:outline-none focus:border-indigo-500 text-slate-700"
+                    placeholder="e.g. AIzaSy..."
                   />
+                </div>
+
+                <div className="flex-1 border-t border-slate-200/60 pt-4">
+                  <div className="flex items-center justify-between">
+                    <span className="text-[9px] font-extrabold text-emerald-600 uppercase tracking-widest block">2. PLACES WEB SERVICE API KEY (BACKEND)</span>
+                    <span className="text-[10px] font-bold text-slate-400">Queries Google Places for Leads</span>
+                  </div>
+                  <p className="text-xs text-slate-500 font-semibold mt-1 leading-relaxed">
+                    Used by the backend lead search to discover local business locations, phone numbers, and websites.
+                  </p>
+                  
+                  <input 
+                    type="password" 
+                    value={placesApiKey} 
+                    onChange={(e) => setPlacesApiKey(e.target.value)}
+                    className="mt-2 w-full bg-white border border-slate-200 rounded-xl px-3 py-2.5 text-xs font-semibold focus:outline-none focus:border-indigo-500 text-slate-700"
+                    placeholder="e.g. AIzaSy... (Leave empty to use Maps key if unrestricted)"
+                  />
+                </div>
+
+                <div className="bg-amber-50/80 border border-amber-200/70 rounded-xl p-3.5 text-xs text-amber-900 flex flex-col gap-1.5">
+                  <div className="flex items-center gap-1.5 font-bold text-amber-800">
+                    <ShieldAlert className="w-4 h-4 text-amber-600 shrink-0" />
+                    <span>Resolving "ApiTargetBlockedMapError" or API Restrictions</span>
+                  </div>
+                  <p className="text-[11px] leading-relaxed text-amber-900/90">
+                    If Google Maps shows <strong>ApiTargetBlockedMapError</strong>, go to <strong>Google Cloud Console &gt; APIs & Services &gt; Enabled APIs</strong> and ensure:
+                  </p>
+                  <ul className="text-[11px] list-disc list-inside space-y-0.5 text-amber-900/90 pl-1">
+                    <li>Key #1 requires <strong>Maps JavaScript API</strong> enabled.</li>
+                    <li>Key #2 requires <strong>Places API</strong> (Legacy/New) enabled.</li>
+                    <li>Under <strong>API Key Restrictions</strong>, select "Don't restrict key" or add both APIs.</li>
+                  </ul>
                 </div>
               </div>
             </div>

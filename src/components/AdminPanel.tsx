@@ -52,6 +52,17 @@ export default function AdminPanel() {
     }
   }, [adminKey]);
 
+  // Handle Escape key listener for modal
+  useEffect(() => {
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if (e.key === "Escape" && editingUsesAccount) {
+        setEditingUsesAccount(null);
+      }
+    };
+    window.addEventListener("keydown", handleKeyDown);
+    return () => window.removeEventListener("keydown", handleKeyDown);
+  }, [editingUsesAccount]);
+
   const verifyAndLoadAccounts = async (key: string) => {
     setLoading(true);
     setError("");
@@ -72,8 +83,9 @@ export default function AdminPanel() {
       }
       setIsAuthenticated(true);
       setAccounts(data.accounts || []);
-    } catch (err: any) {
-      setError(err.message || "An error occurred while authenticating administrative session.");
+    } catch (err: unknown) {
+      const msg = err instanceof Error ? err.message : "An error occurred while authenticating administrative session.";
+      setError(msg);
     } finally {
       setLoading(false);
     }
@@ -104,8 +116,9 @@ export default function AdminPanel() {
       setAdminKey(key);
       setIsAuthenticated(true);
       await fetchAccounts(key);
-    } catch (err: any) {
-      setAuthError(err.message || "Access Denied: Master key verification failed.");
+    } catch (err: unknown) {
+      const msg = err instanceof Error ? err.message : "Access Denied: Master key verification failed.";
+      setAuthError(msg);
     } finally {
       setLoading(false);
     }
@@ -128,8 +141,9 @@ export default function AdminPanel() {
         throw new Error(data.error || "Failed to load account list.");
       }
       setAccounts(data.accounts || []);
-    } catch (err: any) {
-      setError(err.message || "An error occurred while loading administrative records.");
+    } catch (err: unknown) {
+      const msg = err instanceof Error ? err.message : "An error occurred while loading administrative records.";
+      setError(msg);
     } finally {
       setLoading(false);
     }
@@ -173,8 +187,9 @@ export default function AdminPanel() {
       }));
 
       showToast(`Updated account ${email} successfully.`);
-    } catch (err: any) {
-      showToast(err.message || "Could not update user.");
+    } catch (err: unknown) {
+      const msg = err instanceof Error ? err.message : "Could not update user.";
+      showToast(msg);
     } finally {
       setUpdatingUser(null);
       setEditingUsesAccount(null);
@@ -412,7 +427,7 @@ export default function AdminPanel() {
           </div>
         </div>
 
-        {/* Customer Accounts Data Table */}
+        {/* Customer Accounts Container: Responsive Layout */}
         <div className="bg-white border border-slate-200/80 rounded-2xl shadow-sm overflow-hidden">
           {error && (
             <div className="p-6 bg-rose-50 border-b border-rose-100 text-rose-700 text-xs font-bold leading-relaxed text-center">
@@ -420,7 +435,99 @@ export default function AdminPanel() {
             </div>
           )}
 
-          <div className="overflow-x-auto">
+          {/* Mobile Card-Based Stack (Small Viewports) */}
+          <div className="block md:hidden divide-y divide-slate-150">
+            {loading ? (
+              <div className="py-12 text-center text-xs font-bold text-slate-400">
+                <div className="w-6 h-6 border-2 border-indigo-600 border-t-transparent rounded-full animate-spin mx-auto mb-3"></div>
+                Loading accounts from server database...
+              </div>
+            ) : filteredAccounts.length === 0 ? (
+              <div className="py-12 text-center text-xs font-bold text-slate-400">
+                No user accounts found.
+              </div>
+            ) : (
+              filteredAccounts.map((account) => {
+                const planLower = account.plan?.toLowerCase() || "plus";
+                return (
+                  <div key={account.email} className="p-4 flex flex-col gap-3">
+                    <div className="flex items-center justify-between">
+                      <div className="flex items-center gap-2.5">
+                        <div className={`w-8 h-8 rounded-full flex items-center justify-center text-xs font-bold uppercase tracking-wide border ${
+                          planLower === "ultimate" || planLower === "enterprise"
+                            ? "bg-emerald-50 border-emerald-200 text-emerald-700"
+                            : planLower === "plus" || planLower === "pro"
+                            ? "bg-violet-50 border-violet-200 text-violet-700"
+                            : planLower === "core"
+                            ? "bg-indigo-50 border-indigo-200 text-indigo-700"
+                            : "bg-blue-50 border-blue-200 text-blue-700"
+                        }`}>
+                          {account.username ? account.username.substring(0, 2) : "US"}
+                        </div>
+                        <div className="flex flex-col">
+                          <span className="text-xs font-bold text-slate-800">{account.username || "Client"}</span>
+                          <span className="text-[10px] font-mono text-slate-500 truncate max-w-[150px]">{account.email}</span>
+                        </div>
+                      </div>
+
+                      <select
+                        value={account.plan}
+                        disabled={updatingUser === account.email}
+                        onChange={(e) => handleUpdateUser(account.email, { plan: e.target.value })}
+                        className="bg-white border rounded-lg px-2 py-1 text-[9px] font-extrabold uppercase tracking-wider text-slate-700"
+                      >
+                        <option value="rookie">ROOKIE (3/d)</option>
+                        <option value="core">CORE (15/d)</option>
+                        <option value="plus">PLUS (50/d)</option>
+                        <option value="ultimate">ULTIMATE (150/d)</option>
+                      </select>
+                    </div>
+
+                    <div className="flex items-center justify-between text-[10px] font-bold text-slate-600 bg-slate-50 p-2 rounded-xl">
+                      <span className="flex items-center gap-1">
+                        <Zap className="w-3 h-3 text-amber-500 fill-amber-400" />
+                        {account.usageCount || 0} / {account.maxUses} used
+                      </span>
+                      <span className="text-indigo-600 font-extrabold">
+                        {account.remainingUses} remaining
+                      </span>
+                    </div>
+
+                    <div className="flex items-center justify-between pt-1">
+                      <span className="text-[10px] text-slate-400 font-medium">
+                        Joined: {account.createdAt ? new Date(account.createdAt).toLocaleDateString() : "N/A"}
+                      </span>
+
+                      <div className="flex gap-1.5">
+                        <button
+                          onClick={() => handleUpdateUser(account.email, { usageCount: 0 })}
+                          disabled={updatingUser === account.email}
+                          className="px-2 py-1 bg-slate-100 hover:bg-emerald-50 text-slate-600 hover:text-emerald-700 border border-slate-200 text-[9px] font-bold rounded-md flex items-center gap-1 cursor-pointer"
+                        >
+                          <RotateCcw className="w-2.5 h-2.5" />
+                          <span>Reset</span>
+                        </button>
+                        <button
+                          onClick={() => {
+                            setEditingUsesAccount(account);
+                            setCustomRemainingInput(String(account.remainingUses));
+                          }}
+                          disabled={updatingUser === account.email}
+                          className="px-2 py-1 bg-indigo-50 hover:bg-indigo-100 text-indigo-700 border border-indigo-200 text-[9px] font-bold rounded-md flex items-center gap-1 cursor-pointer"
+                        >
+                          <Edit2 className="w-2.5 h-2.5" />
+                          <span>Edit</span>
+                        </button>
+                      </div>
+                    </div>
+                  </div>
+                );
+              })
+            )}
+          </div>
+
+          {/* Desktop Table View (Large Viewports) */}
+          <div className="hidden md:block overflow-x-auto">
             <table className="w-full text-left border-collapse">
               <thead>
                 <tr className="bg-slate-50 border-b border-slate-200/80 text-[10px] text-slate-400 font-extrabold uppercase tracking-widest">
@@ -573,7 +680,12 @@ export default function AdminPanel() {
 
       {/* Modal for editing custom remaining uses */}
       {editingUsesAccount && (
-        <div className="fixed inset-0 bg-slate-950/70 backdrop-blur-sm z-50 flex items-center justify-center p-4 animate-in fade-in duration-200">
+        <div 
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="edit-uses-title"
+          className="fixed inset-0 bg-slate-950/70 backdrop-blur-sm z-50 flex items-center justify-center p-4 animate-in fade-in duration-200"
+        >
           <div className="bg-white rounded-3xl max-w-sm w-full border border-slate-200 shadow-2xl p-6 relative flex flex-col gap-4">
             
             <div className="flex justify-between items-start">
@@ -581,7 +693,7 @@ export default function AdminPanel() {
                 <span className="text-[10px] font-extrabold uppercase tracking-widest text-indigo-600 bg-indigo-50 px-2.5 py-1 rounded-full">
                   Admin Modifier
                 </span>
-                <h3 className="font-display font-extrabold text-lg text-slate-900 mt-2">
+                <h3 id="edit-uses-title" className="font-display font-extrabold text-lg text-slate-900 mt-2">
                   Edit Remaining Uses
                 </h3>
                 <p className="text-xs text-slate-500 font-medium truncate mt-0.5 max-w-[240px]">
@@ -591,6 +703,7 @@ export default function AdminPanel() {
               <button 
                 onClick={() => setEditingUsesAccount(null)}
                 className="w-7 h-7 rounded-full bg-slate-100 hover:bg-slate-200 text-slate-500 flex items-center justify-center text-xs font-bold transition-colors cursor-pointer"
+                aria-label="Close Modal"
               >
                 ✕
               </button>
@@ -604,6 +717,7 @@ export default function AdminPanel() {
                 type="number"
                 min="0"
                 max="1000"
+                autoFocus
                 value={customRemainingInput}
                 onChange={(e) => setCustomRemainingInput(e.target.value)}
                 className="w-full bg-slate-50 border border-slate-200 focus:border-indigo-500 focus:bg-white focus:outline-none rounded-xl px-4 py-3 text-sm font-bold text-slate-800"

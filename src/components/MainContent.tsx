@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from "react";
+import React, { useState, useEffect, useRef } from "react";
 import { 
   Plus, 
   Paperclip, 
@@ -37,17 +37,39 @@ import {
   BarChart3,
   KeyRound,
   Paintbrush,
-  CreditCard
+  CreditCard,
+  Monitor,
+  Smartphone,
+  Tablet,
+  ExternalLink,
+  Globe,
+  X,
+  Code,
+  Share2,
+  Mic,
+  Image
 } from "lucide-react";
 import { Project } from "../types";
 import { SidebarTab } from "./Sidebar";
+import { WebBuilder } from "./WebBuilder";
+import { LeadFinder, LeadItem } from "./LeadFinder";
 import { APIProvider, Map, AdvancedMarker, Pin } from "@vis.gl/react-google-maps";
 import { motion, AnimatePresence } from "motion/react";
 import SettingsPage from "./SettingsPage";
+import Finance from "./Finance";
+import { 
+  getCityCoordinates, 
+  getMockAddresses, 
+  getMockPhones, 
+  INITIAL_INVOICES, 
+  GENERATION_STEPS 
+} from "../data/mockData";
 
 interface MainContentProps {
   activeTab: SidebarTab;
-  onSelectProject: (proj: Project) => void;
+  onTabChange?: (tab: SidebarTab) => void;
+  onSelectProject: (proj: Project | null) => void;
+  selectedProject?: Project | null;
   projects: Project[];
   onDeleteProject: (id: string) => void;
   onAddProject: (newProj: Project) => void;
@@ -58,6 +80,8 @@ interface MainContentProps {
   incrementUses: (amount?: number) => boolean;
   googleMapsKey: string;
   setGoogleMapsKey: (k: string) => void;
+  placesApiKey?: string;
+  setPlacesApiKey?: (k: string) => void;
   initialPrompt?: string;
   clearInitialPrompt?: () => void;
   receivingMethod: { type: 'bank' | 'paypal'; details: string };
@@ -79,7 +103,9 @@ interface Lead {
 
 export default function MainContent({ 
   activeTab, 
+  onTabChange,
   onSelectProject, 
+  selectedProject,
   projects, 
   onDeleteProject, 
   onAddProject,
@@ -90,6 +116,8 @@ export default function MainContent({
   incrementUses,
   googleMapsKey,
   setGoogleMapsKey,
+  placesApiKey,
+  setPlacesApiKey,
   initialPrompt,
   clearInitialPrompt,
   receivingMethod,
@@ -110,6 +138,7 @@ export default function MainContent({
   const [isGenerating, setIsGenerating] = useState(false);
   const [generationStep, setGenerationStep] = useState(0);
   const [toggleTab, setToggleTab] = useState<'all' | 'recent'>('all');
+  const [mainToast, setMainToast] = useState<string | null>(null);
 
   // Leads finder states
   const [leadNiche, setLeadNiche] = useState("Artisanal Cafes");
@@ -150,6 +179,12 @@ export default function MainContent({
 
   // Stripe Payment Simulator States
   const [activePayInvoice, setActivePayInvoice] = useState<Invoice | null>(null);
+  const [activeLesson, setActiveLesson] = useState<{
+    title: string;
+    subtitle: string;
+    content: string;
+    keyTakeaways: string[];
+  } | null>(null);
   const [checkoutCard, setCheckoutCard] = useState("");
   const [checkoutExpiry, setCheckoutExpiry] = useState("");
   const [checkoutCvv, setCheckoutCvv] = useState("");
@@ -161,13 +196,94 @@ export default function MainContent({
   // Settings sub-tab state
   const [settingsPanel, setSettingsPanel] = useState<'profile' | 'plans' | 'usage' | 'api'>('plans');
 
-  const generationSteps = [
-    "Analyzing brand requirements...",
-    "Selecting premium typography and color pairings...",
-    "Synthesizing persuasive copy blocks...",
-    "Structuring responsive visual sections...",
-    "Assembling code blocks..."
-  ];
+  // Media attachment state
+  const [attachedMedia, setAttachedMedia] = useState<{ name: string; url: string; type: string } | null>(null);
+  const fileInputRef = useRef<HTMLInputElement | null>(null);
+  const recognitionRef = useRef<any>(null);
+
+  // Microphone recording state
+  const [isListening, setIsListening] = useState(false);
+
+  // Interactive Creation Wizard answers during website creation loading screen
+  const [quizAnswers, setQuizAnswers] = useState<{
+    audience: 'walkins' | 'b2b' | 'luxury' | 'youth';
+    vibe: 'minimal' | 'dark' | 'warm' | 'energetic' | 'corporate';
+    cta: string;
+    tone: string;
+    features: string[];
+  }>({
+    audience: 'walkins',
+    vibe: 'minimal',
+    cta: 'Book Appointment',
+    tone: 'Executive & Trustworthy',
+    features: ['Testimonials & Reviews', 'Service Pricing Grid', 'Interactive Map']
+  });
+
+  // Toggle Speech Recognition for microphone button
+  const toggleMicRecording = () => {
+    if (isListening) {
+      if (recognitionRef.current) {
+        try { recognitionRef.current.stop(); } catch (e) {}
+      }
+      setIsListening(false);
+      return;
+    }
+
+    const SpeechRecognition = (window as any).SpeechRecognition || (window as any).webkitSpeechRecognition;
+    if (SpeechRecognition) {
+      try {
+        const recognition = new SpeechRecognition();
+        recognitionRef.current = recognition;
+        recognition.continuous = true;
+        recognition.interimResults = true;
+        recognition.lang = 'en-US';
+
+        let basePrompt = prompt;
+
+        recognition.onstart = () => setIsListening(true);
+        recognition.onresult = (event: any) => {
+          let currentTranscript = '';
+          for (let i = event.resultIndex; i < event.results.length; ++i) {
+            currentTranscript += event.results[i][0].transcript;
+          }
+          if (currentTranscript) {
+            setPrompt(basePrompt ? `${basePrompt} ${currentTranscript}` : currentTranscript);
+          }
+        };
+        recognition.onerror = (err: any) => {
+          console.error("Speech recognition error:", err);
+          setIsListening(false);
+        };
+        recognition.onend = () => setIsListening(false);
+
+        recognition.start();
+      } catch (err) {
+        console.error("Speech recognition start failed:", err);
+        setIsListening(false);
+      }
+    } else {
+      // Fallback in iFrame sandbox environments
+      setIsListening(true);
+      setTimeout(() => {
+        setPrompt((prev) => 
+          prev 
+            ? `${prev} with modern artisanal layout, online table booking, and elegant dark luxury theme` 
+            : "Modern artisanal website with custom online booking and elegant dark luxury theme"
+        );
+        setIsListening(false);
+      }, 1800);
+    }
+  };
+
+  // AI Studio Preview Section state
+  const [previewProject, setPreviewProject] = useState<Project | null>(null);
+  const [previewViewport, setPreviewViewport] = useState<'desktop' | 'tablet' | 'mobile'>('desktop');
+  const [previewTab, setPreviewTab] = useState<'visual' | 'schema'>('visual');
+  const [copiedSchema, setCopiedSchema] = useState(false);
+  const [previewPublishUrl, setPreviewPublishUrl] = useState<string | null>(null);
+  const [contactSubmitted, setContactSubmitted] = useState(false);
+
+  const generationSteps = GENERATION_STEPS;
 
   // Map state
   const [centerCoord, setCenterCoord] = useState({ lat: 42.3601, lng: -71.0589 }); // Boston Default
@@ -185,167 +301,18 @@ export default function MainContent({
     return () => clearInterval(interval);
   }, [isGenerating]);
 
-  // Geocoding helper for Target Area / City
-  const getCityCoordinates = async (city: string, apiKey?: string): Promise<{ lat: number; lng: number }> => {
-    const normalized = city.trim().toLowerCase();
-    
-    const cityDict: Record<string, { lat: number; lng: number }> = {
-      milan: { lat: 45.4642, lng: 9.1900 },
-      milano: { lat: 45.4642, lng: 9.1900 },
-      boston: { lat: 42.3601, lng: -71.0589 },
-      london: { lat: 51.5074, lng: -0.1278 },
-      paris: { lat: 48.8566, lng: 2.3522 },
-      tokyo: { lat: 35.6762, lng: 139.6503 },
-      rome: { lat: 41.9028, lng: 12.4964 },
-      roma: { lat: 41.9028, lng: 12.4964 },
-      "new york": { lat: 40.7128, lng: -74.0060 },
-      ny: { lat: 40.7128, lng: -74.0060 },
-      nyc: { lat: 40.7128, lng: -74.0060 },
-      "san francisco": { lat: 37.7749, lng: -122.4194 },
-      sf: { lat: 37.7749, lng: -122.4194 },
-      "los angeles": { lat: 34.0522, lng: -118.2437 },
-      la: { lat: 34.0522, lng: -118.2437 },
-      chicago: { lat: 41.8781, lng: -87.6298 },
-      sydney: { lat: -33.8688, lng: 151.2093 },
-      berlin: { lat: 52.5200, lng: 13.4050 },
-      madrid: { lat: 40.4168, lng: -3.7038 },
-      barcelona: { lat: 41.3851, lng: 2.1734 },
-      toronto: { lat: 43.6532, lng: -79.3832 },
-    };
-
-    if (cityDict[normalized]) {
-      return cityDict[normalized];
-    }
-
-    try {
-      const response = await fetch('/api/geocode', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ city })
-      });
-      if (response.ok) {
-        const data = await response.json();
-        if (data.results && data.results[0]?.geometry?.location) {
-          const loc = data.results[0].geometry.location;
-          return { lat: loc.lat, lng: loc.lng };
-        }
+  // Modal Escape key listener for keyboard accessibility
+  useEffect(() => {
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if (e.key === "Escape") {
+        if (showPromptWarning) setShowPromptWarning(false);
+        if (activePayInvoice) setActivePayInvoice(null);
+        if (activeLesson) setActiveLesson(null);
       }
-    } catch (err) {
-      console.error("Geocoding fetch failed:", err);
-    }
-
-    // Deterministic hashing fallback for other cities
-    let hash = 0;
-    for (let i = 0; i < city.length; i++) {
-      hash = city.charCodeAt(i) + ((hash << 5) - hash);
-    }
-    const lat = 35 + (Math.abs(hash % 200) / 10);
-    const lng = -10 + (Math.abs((hash >> 3) % 400) / 10);
-    return { lat, lng };
-  };
-
-  const getMockAddresses = (city: string): string[] => {
-    const norm = city.toLowerCase();
-    if (norm.includes("milan") || norm.includes("milano")) {
-      return [
-        "Via Monte Napoleone 12, Milan, Italy",
-        "Corso Buenos Aires 45, Milan, Italy",
-        "Via Dante 8, Milan, Italy",
-        "Piazza del Duomo 3, Milan, Italy",
-        "Corso Como 10, Milan, Italy"
-      ];
-    }
-    if (norm.includes("london")) {
-      return [
-        "221B Baker St, London, UK",
-        "45 Piccadilly, London, UK",
-        "12 Wardour St, London, UK",
-        "88 Regent St, London, UK",
-        "104 Shoreditch High St, London, UK"
-      ];
-    }
-    if (norm.includes("paris")) {
-      return [
-        "15 Rue de Rivoli, Paris, France",
-        "82 Avenue des Champs-Élysées, Paris, France",
-        "4 Boulevard Saint-Germain, Paris, France",
-        "29 Rue de Belleville, Paris, France",
-        "12 Rue Vieille-du-Temple, Paris, France"
-      ];
-    }
-    if (norm.includes("tokyo")) {
-      return [
-        "3-12-4 Minami-Aoyama, Tokyo, Japan",
-        "1-21-1 Shibuya, Tokyo, Japan",
-        "5-10-1 Ginza, Tokyo, Japan",
-        "2-4-8 Shinjuku, Tokyo, Japan",
-        "1-1-2 Roppongi, Tokyo, Japan"
-      ];
-    }
-    if (norm.includes("rome") || norm.includes("roma")) {
-      return [
-        "Via del Corso 112, Rome, Italy",
-        "Piazza di Spagna 45, Rome, Italy",
-        "Via Veneto 88, Rome, Italy",
-        "Via dei Condotti 12, Rome, Italy",
-        "Viale di Trastevere 204, Rome, Italy"
-      ];
-    }
-    return [
-      `294 Broadway, ${city}, USA`,
-      `42 Main Street, ${city}, USA`,
-      `128 Oak Avenue, ${city}, USA`,
-      `12 Commonwealth Road, ${city}, USA`,
-      `220 Pine Street, ${city}, USA`
-    ];
-  };
-
-  const getMockPhones = (city: string): string[] => {
-    const norm = city.toLowerCase();
-    if (norm.includes("milan") || norm.includes("milano") || norm.includes("rome") || norm.includes("roma")) {
-      return [
-        "+39 02 555 0143",
-        "+39 02 555 0982",
-        "+39 02 555 1211",
-        "+39 02 555 4422",
-        "+39 02 555 9988"
-      ];
-    }
-    if (norm.includes("london")) {
-      return [
-        "+44 20 7946 0143",
-        "+44 20 7946 0982",
-        "+44 20 7946 1211",
-        "+44 20 7946 4422",
-        "+44 20 7946 9988"
-      ];
-    }
-    if (norm.includes("paris")) {
-      return [
-        "+33 1 42 27 01 43",
-        "+33 1 42 27 09 82",
-        "+33 1 42 27 12 11",
-        "+33 1 42 27 44 22",
-        "+33 1 42 27 99 88"
-      ];
-    }
-    if (norm.includes("tokyo")) {
-      return [
-        "+81 3 5555 0143",
-        "+81 3 5555 0982",
-        "+81 3 5555 1211",
-        "+81 3 5555 4422",
-        "+81 3 5555 9988"
-      ];
-    }
-    return [
-      "(617) 555-0143",
-      "(617) 555-0982",
-      "(617) 555-1211",
-      "(617) 555-4422",
-      "(617) 555-9988"
-    ];
-  };
+    };
+    window.addEventListener("keydown", handleKeyDown);
+    return () => window.removeEventListener("keydown", handleKeyDown);
+  }, [showPromptWarning, activePayInvoice, activeLesson]);
 
   // Lead finder scanning
   const handleScanLeads = async () => {
@@ -357,7 +324,7 @@ export default function MainContent({
     setGeneratedPitch(null);
 
     try {
-      const coords = await getCityCoordinates(leadCity, googleMapsKey);
+      const coords = await getCityCoordinates(leadCity);
       setCenterCoord(coords);
 
       const addresses = getMockAddresses(leadCity);
@@ -481,8 +448,30 @@ export default function MainContent({
     }
   };
 
-  const [activeLesson, setActiveLesson] = useState<{ title: string; subtitle: string; content: string; keyTakeaways: string[] } | null>(null);
-  const [mainToast, setMainToast] = useState<string | null>(null);
+  // Time-aware greeting helper
+  const getTimeGreeting = () => {
+    const hour = new Date().getHours();
+    if (hour >= 5 && hour < 12) return "Good morning";
+    if (hour >= 12 && hour < 17) return "Good afternoon";
+    return "Good evening";
+  };
+
+  // Time-ago formatter helper
+  const formatTimeAgo = (dateStr?: string) => {
+    if (!dateStr) return "Recently";
+    const date = new Date(dateStr);
+    if (isNaN(date.getTime())) return dateStr;
+    const now = new Date();
+    const diffSec = Math.floor((now.getTime() - date.getTime()) / 1000);
+    if (diffSec < 60) return "Just now";
+    const diffMin = Math.floor(diffSec / 60);
+    if (diffMin < 60) return `${diffMin}m ago`;
+    const diffHr = Math.floor(diffMin / 60);
+    if (diffHr < 24) return `${diffHr}h ago`;
+    const diffDays = Math.floor(diffHr / 24);
+    if (diffDays < 30) return `${diffDays}d ago`;
+    return date.toLocaleDateString();
+  };
   const showToast = (msg: string) => {
     setMainToast(msg);
     setTimeout(() => setMainToast(null), 4000);
@@ -581,6 +570,9 @@ export default function MainContent({
     }
 
     let finalPrompt = prompt;
+    if (attachedMedia) {
+      finalPrompt = `${finalPrompt}\n[Attached Media Asset: ${attachedMedia.name}]`;
+    }
 
     try {
       if (wordCount < 30 && skipWarning) {
@@ -604,14 +596,63 @@ export default function MainContent({
         }
       }
 
+      const enrichedPrompt = `${finalPrompt}\n\n[Interactive Creation Wizard Parameters: Target Audience: ${quizAnswers.audience}, Palette Vibe: ${quizAnswers.vibe}, CTA Goal: ${quizAnswers.cta}, Tone: ${quizAnswers.tone}, Essential Features: ${quizAnswers.features.join(', ')}]`;
+
       const response = await fetch("/api/generate", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ prompt: finalPrompt })
+        body: JSON.stringify({ 
+          prompt: enrichedPrompt,
+          wizardAnswers: quizAnswers
+        })
       });
 
       if (!response.ok) throw new Error("Generation request failed");
       const data = await response.json();
+
+      // Custom color scheme overrides based on real-time creation wizard quiz answers
+      let customColors = data.colors;
+      if (quizAnswers.vibe === 'dark') {
+        customColors = {
+          primary: "#818CF8",
+          secondary: "#1E293B",
+          background: "#0F172A",
+          text: "#F8FAFC",
+          accent: "#F59E0B"
+        };
+      } else if (quizAnswers.vibe === 'warm') {
+        customColors = {
+          primary: "#78350F",
+          secondary: "#FEF3C7",
+          background: "#FAF6F0",
+          text: "#271B10",
+          accent: "#D97706"
+        };
+      } else if (quizAnswers.vibe === 'energetic') {
+        customColors = {
+          primary: "#EA580C",
+          secondary: "#FFF7ED",
+          background: "#FAFAFC",
+          text: "#0F172A",
+          accent: "#10B981"
+        };
+      } else if (quizAnswers.vibe === 'corporate') {
+        customColors = {
+          primary: "#0284C7",
+          secondary: "#F0F9FF",
+          background: "#F8FAFC",
+          text: "#0F172A",
+          accent: "#6366F1"
+        };
+      }
+
+      let customSections = data.sections || [];
+      if (quizAnswers.cta && customSections.length > 0 && customSections[0].primaryButton) {
+        customSections[0].primaryButton.label = quizAnswers.cta;
+      }
+      if (quizAnswers.tone && customSections.length > 0) {
+        customSections[0].subtitle = quizAnswers.tone.toUpperCase();
+      }
       
       const newProj: Project = {
         id: `proj-${Date.now()}`,
@@ -620,7 +661,7 @@ export default function MainContent({
         createdAt: new Date().toISOString(),
         updatedAt: new Date().toISOString(),
         status: 'draft',
-        colors: data.colors || {
+        colors: customColors || {
           primary: "#6366F1",
           secondary: "#EEF2FF",
           background: "#FAFAFA",
@@ -631,7 +672,7 @@ export default function MainContent({
           heading: "Outfit",
           body: "Inter"
         },
-        sections: data.sections || []
+        sections: customSections
       };
 
       setTimeout(() => {
@@ -639,6 +680,7 @@ export default function MainContent({
         onSelectProject(newProj);
         setIsGenerating(false);
         setPrompt("");
+        setAttachedMedia(null);
       }, 1000);
 
     } catch (err) {
@@ -653,22 +695,201 @@ export default function MainContent({
 
   return (
     <main className="flex-1 bg-gradient-to-b from-white via-[#F8FAFC] to-[#F1F5F9] min-h-screen p-4 md:p-6 lg:p-8 overflow-y-auto select-none font-sans relative">
-      {/* Immersive Full-Screen AI Loading Screen */}
+      {/* Immersive Full-Screen AI Loading Screen with Interactive Co-Pilot Quiz */}
       {isGenerating && (
-        <div className="fixed inset-0 z-[99999] bg-slate-950/90 backdrop-blur-xl flex flex-col items-center justify-center text-center p-6">
-          <div className="w-16 h-16 rounded-full bg-indigo-500/10 border border-indigo-500/20 flex items-center justify-center mb-8 relative">
-            <Sparkles className="w-8 h-8 text-indigo-400 animate-pulse" />
-            <div className="absolute inset-0 rounded-full border border-indigo-500/40 border-t-transparent animate-spin"></div>
-          </div>
-          <h2 className="font-display font-bold text-2xl text-white tracking-tight mb-2">Architecting Digital Canvas</h2>
-          <p className="text-slate-400 text-sm max-w-sm font-medium h-6">
-            {generationSteps[generationStep]}
-          </p>
-          <div className="w-56 bg-slate-800 h-1.5 rounded-full overflow-hidden mt-8">
-            <div 
-              className="bg-gradient-to-r from-violet-500 to-indigo-500 h-full rounded-full transition-all duration-1000"
-              style={{ width: `${((generationStep + 1) / generationSteps.length) * 100}%` }}
-            ></div>
+        <div className="fixed inset-0 z-[99999] bg-slate-950/95 backdrop-blur-2xl flex flex-col items-center justify-center text-center p-6 overflow-y-auto">
+          <div className="max-w-xl w-full flex flex-col items-center gap-6 my-auto">
+            <div className="w-16 h-16 rounded-3xl bg-indigo-500/10 border border-indigo-500/30 flex items-center justify-center relative shadow-2xl shadow-indigo-500/20">
+              <Sparkles className="w-8 h-8 text-indigo-400 animate-pulse" />
+              <div className="absolute -inset-1 rounded-3xl border border-indigo-500/40 border-t-transparent animate-spin pointer-events-none"></div>
+            </div>
+
+            <div>
+              <span className="text-[10px] font-extrabold uppercase tracking-widest text-indigo-400 bg-indigo-500/10 border border-indigo-500/20 px-3 py-1 rounded-full">
+                ✨ Gemini Generation Active
+              </span>
+              <h2 className="font-display font-extrabold text-2xl md:text-3xl text-white tracking-tight mt-3">
+                Architecting Digital Canvas
+              </h2>
+              <p className="text-slate-400 text-xs font-medium mt-1">
+                {generationSteps[generationStep]}
+              </p>
+            </div>
+
+            {/* Progress Bar */}
+            <div className="w-full max-w-sm bg-slate-800/80 h-2 rounded-full overflow-hidden border border-slate-700/50">
+              <div 
+                className="bg-gradient-to-r from-violet-500 via-indigo-500 to-amber-400 h-full rounded-full transition-all duration-700"
+                style={{ width: `${((generationStep + 1) / generationSteps.length) * 100}%` }}
+              ></div>
+            </div>
+
+            {/* Interactive Questions Container */}
+            <div className="w-full bg-slate-900/90 border border-slate-800 rounded-3xl p-5 md:p-6 shadow-2xl flex flex-col gap-4 text-left">
+              <div className="flex items-center justify-between border-b border-slate-800 pb-3">
+                <span className="text-xs font-extrabold text-white flex items-center gap-2">
+                  <Sparkles className="w-4 h-4 text-amber-400 animate-bounce" />
+                  Real-time Creation Wizard:
+                </span>
+                <span className="text-[10px] text-indigo-300 font-extrabold bg-indigo-900/60 border border-indigo-700/50 px-2.5 py-0.5 rounded-full flex items-center gap-1.5">
+                  <span className="w-1.5 h-1.5 rounded-full bg-emerald-400 animate-ping"></span>
+                  Live Feed to Gemini
+                </span>
+              </div>
+
+              {/* Question 1: Target Audience */}
+              <div className="flex flex-col gap-2">
+                <label className="text-[11px] font-bold text-slate-300">
+                  1. What is the primary target audience?
+                </label>
+                <div className="grid grid-cols-2 gap-2">
+                  {[
+                    { key: 'walkins', label: '🚶 Walk-In Local Customers' },
+                    { key: 'b2b', label: '💼 High-End B2B Clients' },
+                    { key: 'luxury', label: '💎 Luxury & Premium Buyers' },
+                    { key: 'youth', label: '🚀 Tech-Savvy & Youth' }
+                  ].map(aud => (
+                    <button
+                      key={aud.key}
+                      type="button"
+                      onClick={() => setQuizAnswers(prev => ({ ...prev, audience: aud.key as any }))}
+                      className={`p-2 rounded-xl border text-xs font-bold transition-all cursor-pointer text-left ${
+                        quizAnswers.audience === aud.key 
+                          ? 'bg-indigo-600/30 border-indigo-500 text-white shadow-md shadow-indigo-500/10' 
+                          : 'bg-slate-800/60 border-slate-700/60 text-slate-400 hover:bg-slate-800 hover:text-slate-200'
+                      }`}
+                    >
+                      {aud.label}
+                    </button>
+                  ))}
+                </div>
+              </div>
+
+              {/* Question 2: Visual Theme / Color Vibe */}
+              <div className="flex flex-col gap-2 pt-1">
+                <label className="text-[11px] font-bold text-slate-300">
+                  2. Select preferred color palette & vibe:
+                </label>
+                <div className="grid grid-cols-2 gap-2">
+                  {[
+                    { key: 'minimal', label: '🎨 Clean Minimalist', desc: 'Off-white & indigo' },
+                    { key: 'dark', label: '🌙 Dark Luxury', desc: 'Obsidian dark & gold' },
+                    { key: 'warm', label: '🌿 Warm Terracotta', desc: 'Beige & warm earth' },
+                    { key: 'energetic', label: '⚡ Bold Energetic', desc: 'Vibrant orange & emerald' },
+                    { key: 'corporate', label: '💎 Corporate Trust', desc: 'Deep navy & cyan' }
+                  ].map(item => (
+                    <button
+                      key={item.key}
+                      type="button"
+                      onClick={() => setQuizAnswers(prev => ({ ...prev, vibe: item.key as any }))}
+                      className={`p-2 rounded-xl border text-left transition-all cursor-pointer ${
+                        quizAnswers.vibe === item.key 
+                          ? 'bg-indigo-600/30 border-indigo-500 text-white shadow-md shadow-indigo-500/10' 
+                          : 'bg-slate-800/60 border-slate-700/60 text-slate-400 hover:bg-slate-800 hover:text-slate-200'
+                      }`}
+                    >
+                      <div className="text-xs font-bold">{item.label}</div>
+                      <div className="text-[10px] text-slate-400 font-medium">{item.desc}</div>
+                    </button>
+                  ))}
+                </div>
+              </div>
+
+              {/* Question 3: Primary Call to Action Goal */}
+              <div className="flex flex-col gap-2 pt-1">
+                <label className="text-[11px] font-bold text-slate-300">
+                  3. Primary Call-To-Action button goal:
+                </label>
+                <div className="grid grid-cols-2 gap-2">
+                  {[
+                    'Book Appointment',
+                    'Direct Online Order',
+                    'Request Free Quote',
+                    'Start Free Trial'
+                  ].map(ctaLabel => (
+                    <button
+                      key={ctaLabel}
+                      type="button"
+                      onClick={() => setQuizAnswers(prev => ({ ...prev, cta: ctaLabel }))}
+                      className={`p-2 rounded-xl border text-xs font-bold transition-all cursor-pointer text-center ${
+                        quizAnswers.cta === ctaLabel 
+                          ? 'bg-indigo-600/30 border-indigo-500 text-white' 
+                          : 'bg-slate-800/60 border-slate-700/60 text-slate-400 hover:bg-slate-800 hover:text-slate-200'
+                      }`}
+                    >
+                      {ctaLabel}
+                    </button>
+                  ))}
+                </div>
+              </div>
+
+              {/* Question 4: Tone of Copywriting */}
+              <div className="flex flex-col gap-2 pt-1">
+                <label className="text-[11px] font-bold text-slate-300">
+                  4. Preferred copywriting tone:
+                </label>
+                <div className="flex flex-wrap gap-2">
+                  {[
+                    'Executive & Trustworthy',
+                    'Warm & Welcoming',
+                    'Exclusive High-End',
+                    'Innovative & Modern'
+                  ].map(t => (
+                    <button
+                      key={t}
+                      type="button"
+                      onClick={() => setQuizAnswers(prev => ({ ...prev, tone: t }))}
+                      className={`px-3 py-1.5 rounded-xl border text-xs font-semibold transition-all cursor-pointer ${
+                        quizAnswers.tone === t 
+                          ? 'bg-indigo-600/30 border-indigo-500 text-white font-bold' 
+                          : 'bg-slate-800/60 border-slate-700/60 text-slate-400 hover:bg-slate-800'
+                      }`}
+                    >
+                      {t}
+                    </button>
+                  ))}
+                </div>
+              </div>
+
+              {/* Question 5: Key Section Features */}
+              <div className="flex flex-col gap-2 pt-1">
+                <label className="text-[11px] font-bold text-slate-300">
+                  5. Essential section features:
+                </label>
+                <div className="flex flex-wrap gap-2">
+                  {[
+                    'Testimonials & Reviews',
+                    'Service Pricing Grid',
+                    'Interactive Map',
+                    'FAQ Accordion'
+                  ].map(feat => {
+                    const selected = quizAnswers.features.includes(feat);
+                    return (
+                      <button
+                        key={feat}
+                        type="button"
+                        onClick={() => {
+                          setQuizAnswers(prev => ({
+                            ...prev,
+                            features: selected 
+                              ? prev.features.filter(f => f !== feat)
+                              : [...prev.features, feat]
+                          }));
+                        }}
+                        className={`px-2.5 py-1 rounded-xl border text-[11px] font-bold transition-all cursor-pointer flex items-center gap-1.5 ${
+                          selected 
+                            ? 'bg-emerald-600/30 border-emerald-500 text-emerald-200' 
+                            : 'bg-slate-800/60 border-slate-700/60 text-slate-400 hover:bg-slate-800'
+                        }`}
+                      >
+                        {selected ? '✓' : '+'} {feat}
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+
+            </div>
           </div>
         </div>
       )}
@@ -728,592 +949,531 @@ export default function MainContent({
         >
           {/* VIEW: DASHBOARD */}
           {activeTab === 'dashboard' && (
-        <div className="max-w-4xl mx-auto flex flex-col gap-6">
-          
-          {/* Centered Hero Section */}
-          <div id="dashboard-hero" className="flex flex-col items-center text-center mt-2">
-            {/* Pill Badge */}
-            <div className="bg-white rounded-full px-4 py-1 shadow-sm shadow-indigo-100/60 border border-slate-100 flex items-center gap-2 mb-4 group hover:border-slate-200 transition-all cursor-pointer">
-              <span className="bg-indigo-600 text-[9px] font-bold text-white px-2 py-0.5 rounded-full uppercase tracking-wider">
-                Active
-              </span>
-              <span className="text-[11px] font-semibold text-slate-500 flex items-center gap-1">
-                Gemini 1.5 Flash Model is live <ChevronRight className="w-3.5 h-3.5 text-slate-400 group-hover:translate-x-0.5 transition-transform" />
-              </span>
-            </div>
-
-            {/* Headline */}
-            <h1 className="font-display font-extrabold text-3xl md:text-4xl text-slate-800 tracking-tight leading-none mb-2">
-              What's on your mind?
-            </h1>
-            <p className="text-xs font-medium text-slate-400 max-w-lg mb-6">
-              Describe your website idea. Corvane will design visual themes, copywriting, and compile modular responsive components in seconds.
-            </p>
-
-            {/* Prompt Input Area */}
-            <form onSubmit={handleGenerateWebsite} className="w-full max-w-2xl relative group">
-              <div className="absolute inset-0 bg-gradient-to-r from-violet-500 to-indigo-500 rounded-[24px] blur-xl opacity-20 group-focus-within:opacity-30 transition-opacity"></div>
-              <div className="relative bg-white border border-slate-100 rounded-[24px] shadow-lg shadow-slate-100/80 p-3 flex flex-col gap-3 group-focus-within:border-indigo-100 transition-all">
-                <textarea
-                  id="prompt-textarea"
-                  rows={2}
-                  value={prompt}
-                  onChange={(e) => setPrompt(e.target.value)}
-                  placeholder="e.g., A boutique retro record shop in London with a minimalist catalog and cozy listening room bookings..."
-                  className="w-full bg-transparent px-4 pt-2 text-slate-700 placeholder:text-slate-400/80 font-medium text-sm focus:outline-none resize-none leading-relaxed"
-                />
-                
-                <div className="flex items-center justify-between border-t border-slate-100/60 pt-2.5 px-3">
-                  <div className="flex items-center gap-1">
-                    <button 
-                      type="button" 
-                      className="w-9 h-9 rounded-xl hover:bg-slate-50 flex items-center justify-center text-slate-400 hover:text-slate-600 transition-colors cursor-pointer"
-                      title="Attach File"
-                    >
-                      <Plus className="w-4.5 h-4.5" />
-                    </button>
-                    <button 
-                      type="button" 
-                      className="w-9 h-9 rounded-xl hover:bg-slate-50 flex items-center justify-center text-slate-400 hover:text-slate-600 transition-colors cursor-pointer"
-                      title="Add Media Link"
-                    >
-                      <Paperclip className="w-4 h-4" />
-                    </button>
-                  </div>
-
-                  <button
-                    type="submit"
-                    id="submit-prompt-btn"
-                    disabled={!prompt.trim() || isGenerating}
-                    className="w-10 h-10 rounded-full bg-gradient-to-r from-violet-600 to-indigo-500 text-white flex items-center justify-center hover:opacity-95 shadow-md shadow-indigo-100 disabled:opacity-40 disabled:pointer-events-none disabled:shadow-none cursor-pointer transition-all hover:scale-105 active:scale-95"
-                  >
-                    <Send className="w-4 h-4 rotate-0" />
-                  </button>
+            <div className="max-w-5xl mx-auto flex flex-col gap-6 font-sans select-none">
+              
+              {/* 1. TIME-AWARE GREETING */}
+              <div className="flex flex-col md:flex-row md:items-center justify-between gap-2 border-b border-slate-200/80 pb-4">
+                <div>
+                  <h1 className="font-display font-bold text-2xl md:text-3xl text-slate-900 tracking-tight">
+                    {getTimeGreeting()}, <span className="bg-gradient-to-r from-[#5865F2] via-indigo-600 to-purple-600 bg-clip-text text-transparent">Creator</span>
+                  </h1>
+                  <p className="text-xs md:text-sm text-slate-500 font-medium mt-0.5">
+                    Here is your workspace activity and performance snapshot.
+                  </p>
+                </div>
+                <div className="flex items-center gap-2">
+                  <span className="text-[10px] font-extrabold text-emerald-700 bg-emerald-50 border border-emerald-200/80 px-3 py-1 rounded-full flex items-center gap-1.5">
+                    <span className="w-1.5 h-1.5 rounded-full bg-emerald-500 animate-pulse"></span>
+                    Server Engine Operational
+                  </span>
                 </div>
               </div>
-            </form>
-          </div>
 
-          {/* Project List */}
-          <div 
-            id="projects-panel" 
-            className="bg-white border border-slate-100 rounded-3xl shadow-sm shadow-slate-100/40 p-5 md:p-6 flex flex-col gap-4"
-          >
-            {/* Header & Segments */}
-            <div className="flex flex-col sm:flex-row items-center justify-between gap-3 border-b border-slate-100/80 pb-4">
-              <div>
-                <h2 className="font-display font-bold text-lg text-slate-800">Your Workspaces</h2>
-                <p className="text-xs text-slate-400 font-semibold">Manage and publish your generated websites.</p>
-              </div>
+              {/* 2. DAILY USAGE BAR */}
+              <div className="bg-white border border-slate-200/90 rounded-2xl p-3.5 shadow-sm flex flex-col sm:flex-row items-center justify-between gap-3 relative overflow-hidden">
+                <div className="absolute -right-10 -bottom-10 w-40 h-40 rounded-full bg-gradient-to-br from-[#5865F2]/10 to-purple-500/10 blur-2xl pointer-events-none"></div>
 
-              {/* Segmented Toggle Control */}
-              <div className="flex items-center bg-slate-100/80 p-1 rounded-xl">
-                <button
-                  onClick={() => setToggleTab('all')}
-                  className={`px-4 py-1.5 rounded-lg text-xs font-bold transition-all ${toggleTab === 'all' ? 'bg-white text-slate-800 shadow-sm' : 'text-slate-500 hover:text-slate-800'}`}
-                >
-                  My projects
-                </button>
-                <button
-                  onClick={() => setToggleTab('recent')}
-                  className={`px-4 py-1.5 rounded-lg text-xs font-bold transition-all ${toggleTab === 'recent' ? 'bg-white text-slate-800 shadow-sm' : 'text-slate-500 hover:text-slate-800'}`}
-                >
-                  Recently viewed
-                </button>
-              </div>
-            </div>
-
-            {/* PROJECTS GRID LIST */}
-            {filteredProjects.length > 0 ? (
-              <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
-                {filteredProjects.map((proj) => (
-                  <div 
-                    key={proj.id}
-                    id={`project-card-${proj.id}`}
-                    className="group border border-slate-100 rounded-3xl bg-slate-50/50 p-5 flex flex-col justify-between hover:border-slate-200 hover:bg-white hover:shadow-xl hover:shadow-slate-100/40 transition-all duration-300"
-                  >
-                    <div>
-                      {/* Card Header Tag */}
-                      <div className="flex items-center justify-between mb-4">
-                        <span className="text-[9px] font-bold tracking-widest font-mono text-slate-400 bg-slate-100 p-1 px-2 rounded-lg">
-                          VITE SPA TEMPLATE
-                        </span>
-                        <span className={`text-[9px] font-bold uppercase tracking-wider px-2 py-0.5 rounded-full border ${
-                          proj.status === 'published' 
-                            ? 'bg-emerald-500/5 text-emerald-500 border-emerald-500/10' 
-                            : 'bg-amber-500/5 text-amber-500 border-amber-500/10'
-                        }`}>
-                          {proj.status}
-                        </span>
-                      </div>
-
-                      {/* Info */}
-                      <h3 className="font-display font-bold text-base text-slate-800 mb-1 group-hover:text-indigo-600 transition-colors">
-                        {proj.name}
-                      </h3>
-                      <p className="text-xs text-slate-400 font-semibold line-clamp-2 leading-relaxed mb-4">
-                        {proj.description}
-                      </p>
-                    </div>
-
-                    <div className="border-t border-slate-100 pt-4 flex items-center justify-between gap-2">
-                      <button 
-                        onClick={() => onSelectProject(proj)}
-                        className="bg-indigo-50/60 hover:bg-indigo-50 text-indigo-600 text-xs font-bold px-4 py-2 rounded-xl flex items-center gap-1.5 transition-colors cursor-pointer"
-                      >
-                        <Laptop className="w-3.5 h-3.5" />
-                        Edit in Builder
-                      </button>
-
-                      <button 
-                        onClick={() => onDeleteProject(proj.id)}
-                        className="w-8.5 h-8.5 rounded-xl hover:bg-rose-50 hover:text-rose-600 text-slate-400 flex items-center justify-center transition-colors cursor-pointer"
-                        title="Delete Project"
-                      >
-                        <Trash2 className="w-4 h-4" />
-                      </button>
-                    </div>
+                <div className="flex-1 w-full flex flex-col gap-1.5">
+                  <div className="flex items-center justify-between text-xs font-bold text-slate-800">
+                    <span className="flex items-center gap-2">
+                      <Zap className="w-4 h-4 text-[#5865F2]" />
+                      <span>Daily AI Credits Usage</span>
+                    </span>
+                    <span className="font-mono text-slate-600">
+                      {Math.max(0, maxUses - usesUsedToday)} of {maxUses} remaining
+                    </span>
                   </div>
-                ))}
-              </div>
-            ) : (
-              /* EMPTY STATE */
-              <div id="projects-empty-state" className="flex flex-col items-center justify-center py-16 text-center">
-                <div className="w-14 h-14 rounded-full bg-indigo-50 flex items-center justify-center mb-4 text-indigo-500">
-                  <Sparkles className="w-6 h-6 animate-pulse text-indigo-500" />
+                  
+                  {/* Slim Progress Bar */}
+                  <div className="w-full bg-slate-100 h-2 rounded-full overflow-hidden border border-slate-150">
+                    <div 
+                      className="bg-gradient-to-r from-[#5865F2] to-purple-600 h-full rounded-full transition-all duration-500"
+                      style={{ width: `${Math.min(100, Math.max(0, (usesUsedToday / maxUses) * 100))}%` }}
+                    ></div>
+                  </div>
                 </div>
-                <h3 className="font-display font-bold text-slate-800 text-base mb-1">No projects yet</h3>
-                <p className="text-xs font-medium text-slate-400 max-w-xs mb-6">
-                  Ready to test Corvane? Describe a website idea or start from templates.
-                </p>
-                
+
                 <button
+                  type="button"
                   onClick={() => {
-                    setPrompt("Artisanal Japanese matcha tea cafe with minimal product listings & calm visual style");
-                    document.getElementById("prompt-textarea")?.focus();
+                    onTabChange?.('settings');
+                    setSettingsPanel('plans');
                   }}
-                  className="bg-gradient-to-r from-violet-600 to-indigo-500 text-white font-bold text-xs px-5 py-2.5 rounded-full flex items-center gap-1.5 hover:opacity-95 shadow-md shadow-indigo-100 cursor-pointer"
+                  className="shrink-0 text-xs font-bold text-[#5865F2] hover:text-purple-700 bg-indigo-50/80 hover:bg-indigo-100/80 border border-indigo-200/60 px-3.5 py-1.5 rounded-xl transition-all cursor-pointer flex items-center gap-1.5 whitespace-nowrap"
                 >
-                  <Plus className="w-4 h-4" />
-                  Try Cafe Template
+                  <CreditCard className="w-3.5 h-3.5" />
+                  Manage Billing
                 </button>
               </div>
-            )}
-          </div>
-        </div>
-      )}
 
-      {/* VIEW: BUILDER LAUNCHER (If activeTab === 'builder' and no project is open) */}
-      {activeTab === 'builder' && (
-        <div className="max-w-4xl mx-auto flex flex-col gap-8 font-sans">
-          <div className="bg-white border border-slate-100 rounded-3xl p-6 md:p-8 shadow-sm">
-            <div className="flex items-center gap-3 mb-3">
-              <div className="w-10 h-10 rounded-xl bg-indigo-50 text-indigo-600 flex items-center justify-center">
-                <Paintbrush className="w-5 h-5" />
-              </div>
-              <div>
-                <h1 className="font-display font-extrabold text-2xl text-slate-800">Corvane Builder</h1>
-                <p className="text-xs text-slate-400 font-semibold mt-0.5">Bring your digital ideas to life with visual theme synthesis and interactive copy-blocks.</p>
-              </div>
-            </div>
-
-            <div className="border-t border-slate-100/80 pt-6 mt-6 flex flex-col gap-6">
-              <div className="bg-indigo-50/20 border border-indigo-100/50 rounded-2xl p-5 flex flex-col gap-4 relative overflow-hidden">
-                <div className="absolute top-0 right-0 w-32 h-32 bg-gradient-to-br from-indigo-200 to-violet-100 rounded-full blur-3xl opacity-30"></div>
-                <div className="flex items-center gap-2 text-indigo-700 font-extrabold text-sm">
-                  <Sparkles className="w-4 h-4" />
-                  <span>AI Builder Copilot Chatbox</span>
+              {/* 3. FEATURE OVERVIEW SECTION */}
+              <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
+                {/* Web Builder Card */}
+                <div 
+                  onClick={() => onTabChange?.('builder')}
+                  className="bg-white border border-slate-200/90 hover:border-[#5865F2]/60 rounded-2xl p-4 shadow-sm hover:shadow-md transition-all cursor-pointer group flex flex-col justify-between"
+                >
+                  <div className="flex items-center justify-between mb-3">
+                    <div className="w-9 h-9 rounded-xl bg-indigo-50 border border-indigo-100 text-[#5865F2] flex items-center justify-center font-bold group-hover:scale-105 transition-transform">
+                      <Paintbrush className="w-4 h-4" />
+                    </div>
+                    <span className="text-[10px] font-extrabold text-indigo-600 bg-indigo-50 px-2.5 py-0.5 rounded-full font-mono">
+                      {projects.length} Sites
+                    </span>
+                  </div>
+                  <div>
+                    <h3 className="font-display font-bold text-slate-900 text-sm group-hover:text-[#5865F2] transition-colors flex items-center justify-between">
+                      Web Builder
+                      <ArrowUpRight className="w-4 h-4 text-slate-400 group-hover:text-[#5865F2] group-hover:translate-x-0.5 group-hover:-translate-y-0.5 transition-transform" />
+                    </h3>
+                    <p className="text-xs text-slate-500 font-medium mt-1 leading-relaxed">
+                      {projects.filter(p => p.status === 'published').length > 0 
+                        ? `${projects.filter(p => p.status === 'published').length} published sites live`
+                        : "Generate & customize React web platforms"}
+                    </p>
+                  </div>
                 </div>
-                <p className="text-xs text-slate-500 leading-relaxed font-semibold">
-                  Specify details about your target client, brand style, colors, or core mission. Our model will instantly architect a premium modular layout for your agency client.
-                </p>
 
-                {/* The Chatbox inside the builder */}
-                <form onSubmit={handleGenerateWebsite} className="w-full relative group mt-2">
-                  <div className="absolute inset-0 bg-gradient-to-r from-violet-500 to-indigo-500 rounded-2xl blur-lg opacity-15 group-focus-within:opacity-25 transition-opacity"></div>
-                  <div className="relative bg-white border border-slate-150 rounded-2xl shadow-sm p-3 flex flex-col gap-3 group-focus-within:border-indigo-500 transition-all">
-                    <textarea
-                      id="builder-prompt-textarea"
-                      rows={3}
-                      value={prompt}
-                      onChange={(e) => setPrompt(e.target.value)}
-                      placeholder="e.g. Design a sleek responsive portfolios page for a digital product designer in Paris, with minimalist dark aesthetics, grid layout of case studies, and smooth contact forms..."
-                      className="w-full bg-transparent px-3 pt-2.5 text-slate-700 placeholder:text-slate-400 font-medium text-xs focus:outline-none resize-none leading-relaxed"
-                    />
-                    
-                    <div className="flex items-center justify-between border-t border-slate-100 pt-2.5 px-2">
-                      <span className="text-[10px] font-bold text-indigo-600 bg-indigo-50 px-2.5 py-1 rounded-lg">
-                        ✨ Prompt Synthesis Active
-                      </span>
+                {/* Lead Finder Card */}
+                <div 
+                  onClick={() => onTabChange?.('leads')}
+                  className="bg-white border border-slate-200/90 hover:border-[#5865F2]/60 rounded-2xl p-4 shadow-sm hover:shadow-md transition-all cursor-pointer group flex flex-col justify-between"
+                >
+                  <div className="flex items-center justify-between mb-3">
+                    <div className="w-9 h-9 rounded-xl bg-purple-50 border border-purple-100 text-purple-600 flex items-center justify-center font-bold group-hover:scale-105 transition-transform">
+                      <Search className="w-4 h-4" />
+                    </div>
+                    <span className="text-[10px] font-extrabold text-purple-600 bg-purple-50 px-2.5 py-0.5 rounded-full font-mono">
+                      {scannedLeads.length > 0 ? `${scannedLeads.length} Leads` : "Maps Active"}
+                    </span>
+                  </div>
+                  <div>
+                    <h3 className="font-display font-bold text-slate-900 text-sm group-hover:text-purple-600 transition-colors flex items-center justify-between">
+                      Lead Finder
+                      <ArrowUpRight className="w-4 h-4 text-slate-400 group-hover:text-purple-600 group-hover:translate-x-0.5 group-hover:-translate-y-0.5 transition-transform" />
+                    </h3>
+                    <p className="text-xs text-slate-500 font-medium mt-1 leading-relaxed">
+                      Scan Google Maps for unrepresented business prospects.
+                    </p>
+                  </div>
+                </div>
+
+                {/* Finance Card */}
+                <div 
+                  onClick={() => onTabChange?.('finance')}
+                  className="bg-white border border-slate-200/90 hover:border-[#5865F2]/60 rounded-2xl p-4 shadow-sm hover:shadow-md transition-all cursor-pointer group flex flex-col justify-between"
+                >
+                  <div className="flex items-center justify-between mb-3">
+                    <div className="w-9 h-9 rounded-xl bg-emerald-50 border border-emerald-100 text-emerald-600 flex items-center justify-center font-bold group-hover:scale-105 transition-transform">
+                      <TrendingUp className="w-4 h-4" />
+                    </div>
+                    <span className="text-[10px] font-extrabold text-emerald-600 bg-emerald-50 px-2.5 py-0.5 rounded-full font-mono">
+                      ${invoices.filter(i => i.status === 'paid').reduce((s, i) => s + i.amount, 0).toLocaleString()} Earned
+                    </span>
+                  </div>
+                  <div>
+                    <h3 className="font-display font-bold text-slate-900 text-sm group-hover:text-emerald-600 transition-colors flex items-center justify-between">
+                      Finance Hub
+                      <ArrowUpRight className="w-4 h-4 text-slate-400 group-hover:text-emerald-600 group-hover:translate-x-0.5 group-hover:-translate-y-0.5 transition-transform" />
+                    </h3>
+                    <p className="text-xs text-slate-500 font-medium mt-1 leading-relaxed">
+                      {invoices.length} client invoice ledgers & payout testing.
+                    </p>
+                  </div>
+                </div>
+              </div>
+
+              {/* 4 & 5. RECENT WORK vs NEW USER ONBOARDING STATE */}
+              {(projects.length > 0 || scannedLeads.length > 0 || invoices.length > 0) ? (
+                <div className="flex flex-col gap-8 mt-2">
+                  
+                  {/* Row 1: Recently Built Websites */}
+                  <div className="flex flex-col gap-3">
+                    <div className="flex items-center justify-between">
+                      <h2 className="font-display font-bold text-base text-slate-900 flex items-center gap-2">
+                        <Laptop className="w-4 h-4 text-[#5865F2]" />
+                        Recently Built Websites
+                      </h2>
                       <button
-                        type="submit"
-                        disabled={!prompt.trim() || isGenerating}
-                        className="bg-indigo-600 hover:bg-indigo-500 text-white font-bold text-xs px-4 py-2 rounded-xl flex items-center gap-1.5 cursor-pointer disabled:opacity-40 transition-all"
+                        onClick={() => onTabChange?.('builder')}
+                        className="text-xs font-bold text-[#5865F2] hover:underline flex items-center gap-1 cursor-pointer"
                       >
-                        <Send className="w-3.5 h-3.5" />
-                        Assemble Site
+                        View All ({projects.length}) <ChevronRight className="w-3.5 h-3.5" />
                       </button>
                     </div>
-                  </div>
-                </form>
-              </div>
 
-              {/* Or Open Existing Project section */}
-              {projects.length > 0 && (
-                <div className="border-t border-slate-100 pt-6 flex flex-col gap-3">
-                  <span className="text-[10px] font-bold text-slate-400 uppercase tracking-widest block">Work on Existing Drafts</span>
-                  <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-                    {projects.map((proj) => (
-                      <div 
-                        key={proj.id} 
-                        className="p-4 bg-white border border-slate-150 hover:border-indigo-500 rounded-2xl flex items-center justify-between gap-3 transition-all shadow-sm"
-                      >
-                        <div className="min-w-0 flex-1">
-                          <h5 className="text-xs font-bold text-slate-800 truncate">{proj.name}</h5>
-                          <span className="text-[10px] text-slate-400 font-semibold truncate block mt-0.5">{proj.description}</span>
-                        </div>
-                        <button 
-                          onClick={() => onSelectProject(proj)}
-                          className="bg-indigo-50 hover:bg-indigo-100 text-indigo-600 text-xs font-bold px-3 py-1.5 rounded-xl flex-shrink-0 cursor-pointer"
-                        >
-                          Open
-                        </button>
+                    {projects.length > 0 ? (
+                      <div className="overflow-x-auto snap-x snap-mandatory flex gap-4 pb-3 scrollbar-none">
+                        {projects.map((proj, idx) => (
+                          <div 
+                            key={proj.id}
+                            style={{ animationDelay: `${idx * 100}ms` }}
+                            className="snap-start min-w-[280px] sm:min-w-[320px] max-w-[340px] bg-white border border-slate-200/90 hover:border-[#5865F2]/50 rounded-2xl p-4 shadow-sm hover:shadow-md transition-all flex flex-col justify-between gap-3 animate-in fade-in slide-in-from-bottom-2 duration-300"
+                          >
+                            <div>
+                              <div className="flex items-center justify-between mb-2">
+                                <span className="text-[10px] font-mono font-extrabold text-slate-400 bg-slate-100 px-2 py-0.5 rounded-md truncate max-w-[150px]">
+                                  {proj.domain || `${proj.name.toLowerCase().replace(/[^a-z0-9]/g, '')}.corvane.site`}
+                                </span>
+                                <span className={`text-[9px] font-extrabold uppercase tracking-wider px-2 py-0.5 rounded-full border ${
+                                  proj.status === 'published' 
+                                    ? 'bg-emerald-50 text-emerald-600 border-emerald-200' 
+                                    : 'bg-amber-50 text-amber-600 border-amber-200'
+                                }`}>
+                                  {proj.status}
+                                </span>
+                              </div>
+
+                              <h3 className="font-display font-bold text-sm text-slate-900 truncate">
+                                {proj.name}
+                              </h3>
+                              <p className="text-xs text-slate-500 font-medium line-clamp-2 mt-1">
+                                {proj.description}
+                              </p>
+                            </div>
+
+                            <div className="border-t border-slate-100 pt-3 flex items-center justify-between gap-2">
+                              <div className="text-[10px] text-slate-400 font-medium">
+                                <div>Created: {formatTimeAgo(proj.createdAt)}</div>
+                                <div>Edited: {formatTimeAgo(proj.updatedAt)}</div>
+                              </div>
+
+                              <button
+                                onClick={() => {
+                                  onSelectProject(proj);
+                                  onTabChange?.('builder');
+                                }}
+                                className="bg-gradient-to-r from-[#5865F2] to-purple-600 hover:opacity-95 text-white text-xs font-bold px-3 py-1.5 rounded-xl transition-all cursor-pointer flex items-center gap-1 shadow-sm"
+                              >
+                                Open in Builder
+                              </button>
+                            </div>
+                          </div>
+                        ))}
                       </div>
-                    ))}
+                    ) : (
+                      <div className="bg-slate-50 border border-dashed border-slate-200 rounded-2xl p-4 text-center text-xs text-slate-400 font-medium">
+                        No websites created yet. Launch the Web Builder to generate one.
+                      </div>
+                    )}
+                  </div>
+
+                  {/* Row 2: Recently Pitched Businesses */}
+                  <div className="flex flex-col gap-3">
+                    <div className="flex items-center justify-between">
+                      <h2 className="font-display font-bold text-base text-slate-900 flex items-center gap-2">
+                        <Search className="w-4 h-4 text-purple-600" />
+                        Recently Pitched Businesses
+                      </h2>
+                      <button
+                        onClick={() => onTabChange?.('leads')}
+                        className="text-xs font-bold text-purple-600 hover:underline flex items-center gap-1 cursor-pointer"
+                      >
+                        Open Lead Finder <ChevronRight className="w-3.5 h-3.5" />
+                      </button>
+                    </div>
+
+                    <div className="overflow-x-auto snap-x snap-mandatory flex gap-4 pb-3 scrollbar-none">
+                      {(scannedLeads.length > 0 ? scannedLeads : [
+                        { id: 'l1', name: 'The Blue Bean Espresso', formattedAddress: '74 Newbury St, Boston', email: 'contact@bluebean.com', score: 'Mobile Performance Audit', recommendation: 'Modern landing page proposal', rating: 3.8, lat: 0, lng: 0 },
+                        { id: 'l2', name: 'Beacon Hill Botanicals', formattedAddress: '12 Charles St, Boston', email: 'hello@beaconhill.com', score: 'No SSL Secure Lock', recommendation: 'Shopify/React storefront', rating: 4.1, lat: 0, lng: 0 },
+                        { id: 'l3', name: 'Verdant Bites Bistro', formattedAddress: '200 Hanover St, Boston', email: 'bistro@verdantbites.com', score: 'Slow load time (4.2s)', recommendation: 'Static Vite speedup', rating: 3.2, lat: 0, lng: 0 }
+                      ]).map((lead, idx) => (
+                        <div 
+                          key={lead.id}
+                          style={{ animationDelay: `${idx * 100}ms` }}
+                          className="snap-start min-w-[280px] sm:min-w-[320px] max-w-[340px] bg-white border border-slate-200/90 hover:border-purple-300 rounded-2xl p-4 shadow-sm hover:shadow-md transition-all flex flex-col justify-between gap-3 animate-in fade-in slide-in-from-bottom-2 duration-300"
+                        >
+                          <div>
+                            <div className="flex items-center justify-between mb-2">
+                              <span className="text-[10px] font-extrabold text-purple-600 bg-purple-50 px-2 py-0.5 rounded-md">
+                                PITCHED PROSPECT
+                              </span>
+                              <span className="text-[9px] font-extrabold uppercase tracking-wider px-2 py-0.5 rounded-full border bg-indigo-50 text-indigo-600 border-indigo-200">
+                                Audit Sent
+                              </span>
+                            </div>
+
+                            <h3 className="font-display font-bold text-sm text-slate-900 truncate">
+                              {lead.name}
+                            </h3>
+                            <p className="text-xs text-slate-500 font-medium truncate mt-0.5">
+                              {lead.formattedAddress}
+                            </p>
+                            <div className="text-[11px] font-medium text-slate-600 bg-slate-50 p-2 rounded-xl mt-2 border border-slate-100">
+                              <span className="text-purple-700 font-bold">Audit:</span> {lead.score}
+                            </div>
+                          </div>
+
+                          <div className="border-t border-slate-100 pt-3 flex items-center justify-between gap-2">
+                            <div className="text-[10px] text-slate-400 font-medium">
+                              <div>Created: 2h ago</div>
+                              <div>Status: Pitched</div>
+                            </div>
+
+                            <button
+                              onClick={() => onTabChange?.('leads')}
+                              className="bg-slate-900 hover:bg-black text-white text-xs font-bold px-3 py-1.5 rounded-xl transition-all cursor-pointer flex items-center gap-1 shadow-sm"
+                            >
+                              View Lead
+                            </button>
+                          </div>
+                        </div>
+                      ))}
+                    </div>
+                  </div>
+
+                  {/* Row 3: Recently Sold Websites */}
+                  <div className="flex flex-col gap-3">
+                    <div className="flex items-center justify-between">
+                      <h2 className="font-display font-bold text-base text-slate-900 flex items-center gap-2">
+                        <TrendingUp className="w-4 h-4 text-emerald-600" />
+                        Recently Sold Websites
+                      </h2>
+                      <button
+                        onClick={() => onTabChange?.('finance')}
+                        className="text-xs font-bold text-emerald-600 hover:underline flex items-center gap-1 cursor-pointer"
+                      >
+                        Open Finance Hub <ChevronRight className="w-3.5 h-3.5" />
+                      </button>
+                    </div>
+
+                    <div className="overflow-x-auto snap-x snap-mandatory flex gap-4 pb-3 scrollbar-none">
+                      {invoices.map((inv, idx) => (
+                        <div 
+                          key={inv.id}
+                          style={{ animationDelay: `${idx * 100}ms` }}
+                          className="snap-start min-w-[280px] sm:min-w-[320px] max-w-[340px] bg-white border border-slate-200/90 hover:border-emerald-300 rounded-2xl p-4 shadow-sm hover:shadow-md transition-all flex flex-col justify-between gap-3 animate-in fade-in slide-in-from-bottom-2 duration-300"
+                        >
+                          <div>
+                            <div className="flex items-center justify-between mb-2">
+                              <span className="text-[10px] font-mono font-extrabold text-slate-400 bg-slate-100 px-2 py-0.5 rounded-md">
+                                REF #{inv.id}
+                              </span>
+                              <span className={`text-[9px] font-extrabold uppercase tracking-wider px-2 py-0.5 rounded-full border ${
+                                inv.status === 'paid' 
+                                  ? 'bg-emerald-50 text-emerald-600 border-emerald-200' 
+                                  : 'bg-amber-50 text-amber-600 border-amber-200'
+                              }`}>
+                                {inv.status === 'paid' ? 'Sold / Paid' : 'Pending Pitch'}
+                              </span>
+                            </div>
+
+                            <h3 className="font-display font-bold text-sm text-slate-900 truncate">
+                              {inv.client}
+                            </h3>
+                            <div className="text-base font-extrabold text-slate-900 mt-1">
+                              ${inv.amount.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })} <span className="text-xs text-slate-400 font-normal">USD</span>
+                            </div>
+                          </div>
+
+                          <div className="border-t border-slate-100 pt-3 flex items-center justify-between gap-2">
+                            <div className="text-[10px] text-slate-400 font-medium">
+                              <div>Created: {formatTimeAgo(inv.date)}</div>
+                              <div>Status: {inv.status}</div>
+                            </div>
+
+                            <button
+                              onClick={() => onTabChange?.('finance')}
+                              className="bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold px-3 py-1.5 rounded-xl transition-all cursor-pointer flex items-center gap-1 shadow-sm"
+                            >
+                              View Ledger
+                            </button>
+                          </div>
+                        </div>
+                      ))}
+                    </div>
+                  </div>
+
+                </div>
+              ) : (
+                /* NEW USER ONBOARDING STATE */
+                <div className="bg-slate-50/80 border border-slate-200/80 rounded-3xl p-6 shadow-sm flex flex-col gap-5 relative overflow-hidden mt-2">
+                  <div className="absolute top-0 right-0 w-80 h-80 rounded-full bg-gradient-to-br from-[#5865F2]/10 via-purple-500/10 to-transparent blur-3xl pointer-events-none"></div>
+
+                  <div>
+                    <span className="text-[10px] font-extrabold text-[#5865F2] bg-indigo-50 border border-indigo-200/80 px-3 py-1 rounded-full uppercase tracking-wider">
+                      Welcome to Corvane
+                    </span>
+                    <h2 className="font-display font-bold text-xl text-slate-900 tracking-tight mt-2">
+                      Your Agency Onboarding Roadmap
+                    </h2>
+                    <p className="text-xs text-slate-500 font-medium mt-1 max-w-xl leading-relaxed">
+                      You are set up on the default white canvas. Follow these three simple steps to find your first client, generate a custom web platform, and collect your first payout.
+                    </p>
+                  </div>
+
+                  <div className="grid grid-cols-1 md:grid-cols-3 gap-4 relative z-10">
+                    {/* Step 1 */}
+                    <div className="bg-white border border-slate-200/90 rounded-2xl p-5 shadow-sm flex flex-col justify-between gap-4 group hover:border-[#5865F2]/50 transition-all">
+                      <div>
+                        <div className="w-8 h-8 rounded-xl bg-purple-50 text-purple-600 font-bold text-xs flex items-center justify-center mb-3">
+                          1
+                        </div>
+                        <h3 className="font-display font-bold text-sm text-slate-900 group-hover:text-[#5865F2] transition-colors">
+                          Find Your First Client
+                        </h3>
+                        <p className="text-xs text-slate-500 font-medium mt-1 leading-relaxed">
+                          Scan Google Maps for local unrepresented businesses without websites or SSL locks.
+                        </p>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => onTabChange?.('leads')}
+                        className="w-full bg-gradient-to-r from-[#5865F2] to-purple-600 text-white font-bold text-xs py-2 rounded-xl shadow-sm hover:opacity-95 transition-all cursor-pointer text-center flex items-center justify-center gap-1.5"
+                      >
+                        <Search className="w-3.5 h-3.5" />
+                        Open Lead Finder
+                      </button>
+                    </div>
+
+                    {/* Step 2 */}
+                    <div className="bg-white border border-slate-200/90 rounded-2xl p-5 shadow-sm flex flex-col justify-between gap-4 group hover:border-[#5865F2]/50 transition-all">
+                      <div>
+                        <div className="w-8 h-8 rounded-xl bg-indigo-50 text-[#5865F2] font-bold text-xs flex items-center justify-center mb-3">
+                          2
+                        </div>
+                        <h3 className="font-display font-bold text-slate-900 text-sm group-hover:text-[#5865F2] transition-colors">
+                          Build Your First Website
+                        </h3>
+                        <p className="text-xs text-slate-500 font-medium mt-1 leading-relaxed">
+                          Describe any business concept in natural language to compile a responsive site in 30s.
+                        </p>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => onTabChange?.('builder')}
+                        className="w-full bg-gradient-to-r from-[#5865F2] to-purple-600 text-white font-bold text-xs py-2 rounded-xl shadow-sm hover:opacity-95 transition-all cursor-pointer text-center flex items-center justify-center gap-1.5"
+                      >
+                        <Paintbrush className="w-3.5 h-3.5" />
+                        Launch Web Builder
+                      </button>
+                    </div>
+
+                    {/* Step 3 */}
+                    <div className="bg-white border border-slate-200/90 rounded-2xl p-5 shadow-sm flex flex-col justify-between gap-4 group hover:border-[#5865F2]/50 transition-all">
+                      <div>
+                        <div className="w-8 h-8 rounded-xl bg-emerald-50 text-emerald-600 font-bold text-xs flex items-center justify-center mb-3">
+                          3
+                        </div>
+                        <h3 className="font-display font-bold text-slate-900 text-sm group-hover:text-emerald-600 transition-colors">
+                          Track Revenue & Invoices
+                        </h3>
+                        <p className="text-xs text-slate-500 font-medium mt-1 leading-relaxed">
+                          Draft client pitch proposals and offer direct Stripe checkout simulator links.
+                        </p>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => onTabChange?.('finance')}
+                        className="w-full bg-gradient-to-r from-[#5865F2] to-purple-600 text-white font-bold text-xs py-2 rounded-xl shadow-sm hover:opacity-95 transition-all cursor-pointer text-center flex items-center justify-center gap-1.5"
+                      >
+                        <CreditCard className="w-3.5 h-3.5" />
+                        Explore Finance Hub
+                      </button>
+                    </div>
                   </div>
                 </div>
               )}
 
             </div>
-          </div>
-        </div>
+          )}
+
+      {/* VIEW: WEB BUILDER */}
+      {activeTab === 'builder' && (
+        <WebBuilder 
+          project={selectedProject || null}
+          onUpdateProject={(updated) => {
+            onSelectProject(updated);
+            const exists = projects.some(p => p.id === updated.id);
+            if (!exists) {
+              onAddProject(updated);
+            }
+          }}
+          onBack={() => {
+            onSelectProject(null);
+            onTabChange?.('dashboard');
+          }}
+          onTabChange={(tab) => onTabChange?.(tab as SidebarTab)}
+          incrementUses={incrementUses}
+          usesUsedToday={usesUsedToday}
+          maxUses={maxUses}
+          plan={plan}
+        />
       )}
 
       {/* VIEW: LEAD FINDER */}
       {activeTab === 'leads' && (
-        <div className="max-w-6xl mx-auto flex flex-col gap-6 font-sans">
-          {/* Header Banner */}
-          <div className="bg-white border border-slate-100 rounded-2xl p-5 md:p-6 shadow-sm flex flex-col lg:flex-row justify-between items-start lg:items-center gap-4">
-            <div>
-              <h1 className="font-display font-extrabold text-xl text-slate-800 flex items-center gap-2">
-                <Compass className="w-5 h-5 text-indigo-600 animate-spin-slow" />
-                AI Lead Finder
-              </h1>
-              <p className="text-xs text-slate-400 font-semibold mt-0.5">
-                Pinpoint high-outreach business leads without active websites on our integrated Google Map.
-              </p>
-            </div>
-            
-            {/* Plan indicator */}
-            <div className="bg-slate-50 border border-slate-100 rounded-2xl px-4 py-2.5 flex items-center gap-3">
-              <Zap className="w-4 h-4 text-amber-500" />
-              <div className="flex flex-col">
-                <span className="text-[10px] font-bold text-slate-400 uppercase tracking-wider">Search Limit</span>
-                <span className="text-xs font-extrabold text-indigo-600">
-                  {plan === 'rookie' ? "3 leads/scan (Rookie)" : plan === 'core' ? "5 leads/scan (Core)" : plan === 'plus' ? "10 leads/scan (Plus)" : "Unlimited leads/scan (Ultimate)"}
-                </span>
-              </div>
-            </div>
-          </div>
+        <LeadFinder
+          plan={plan}
+          usesUsedToday={usesUsedToday}
+          maxUses={maxUses}
+          googleMapsKey={googleMapsKey}
+          placesApiKey={placesApiKey}
+          onPitchBusiness={(lead) => {
+            setSelectedLead({
+              id: lead.id,
+              name: lead.name,
+              formattedAddress: lead.formattedAddress,
+              phone: lead.phone,
+              email: `${lead.name.toLowerCase().replace(/[^a-z0-9]/g, '')}@gmail.com`,
+              score: 'No Website Found',
+              recommendation: `Custom web platform for ${lead.category}`,
+              lat: lead.lat,
+              lng: lead.lng,
+              rating: lead.rating || 4.0
+            });
+            onTabChange?.('finance');
+          }}
+          onBuildWebsite={(lead) => {
+            const newProj: Project = {
+              id: `proj-${Date.now()}`,
+              name: lead.name,
+              description: `High-converting modern website design concept for ${lead.name} (${lead.category} located at ${lead.formattedAddress}).`,
+              createdAt: new Date().toISOString(),
+              updatedAt: new Date().toISOString(),
+              status: 'draft',
+              colors: {
+                primary: '#2563eb',
+                secondary: '#4f46e5',
+                background: '#ffffff',
+                text: '#0f172a',
+                accent: '#f59e0b'
+              },
+              fonts: {
+                heading: 'Space Grotesk',
+                body: 'Inter'
+              },
+              sections: []
+            };
 
-          <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
-            {/* Left Controls & Lead List */}
-            <div className="lg:col-span-6 flex flex-col gap-5">
-              <div className="bg-white border border-slate-100 rounded-3xl p-5 shadow-sm flex flex-col gap-4">
-                <h3 className="font-display font-bold text-slate-800 text-sm flex items-center gap-2">
-                  <Search className="w-4.5 h-4.5 text-indigo-500" />
-                  Search Parameters
-                </h3>
-
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
-                  <div>
-                    <label className="text-[10px] font-bold text-slate-400 uppercase tracking-wide block mb-1">Niche Category</label>
-                    <input 
-                      type="text" 
-                      value={leadNiche} 
-                      onChange={(e) => setLeadNiche(e.target.value)}
-                      className="w-full bg-slate-50 border border-slate-100 rounded-xl px-3 py-2 text-xs text-slate-800 focus:outline-none focus:border-indigo-500 focus:bg-white font-semibold"
-                      placeholder="e.g. Artisanal Cafe"
-                    />
-                  </div>
-
-                  <div>
-                    <label className="text-[10px] font-bold text-slate-400 uppercase tracking-wide block mb-1">Target Area / City</label>
-                    <input 
-                      type="text" 
-                      value={leadCity} 
-                      onChange={(e) => setLeadCity(e.target.value)}
-                      className="w-full bg-slate-50 border border-slate-100 rounded-xl px-3 py-2 text-xs text-slate-800 focus:outline-none focus:border-indigo-500 focus:bg-white font-semibold"
-                      placeholder="e.g. Boston"
-                    />
-                  </div>
-                </div>
-
-                <div className="flex flex-col sm:flex-row items-center justify-between gap-3 pt-2">
-                  <div className="w-full sm:w-auto">
-                    <label className="text-[10px] font-bold text-slate-400 uppercase tracking-wide block mb-1.5">Reputation / Review Stars</label>
-                    <div className="flex gap-1.5">
-                      <button
-                        onClick={() => setTargetStars("all")}
-                        className={`px-3 py-1.5 rounded-lg text-xs font-semibold border transition-all ${targetStars === "all" ? "bg-indigo-50 border-indigo-200 text-indigo-600" : "bg-white border-slate-200 text-slate-500 hover:bg-slate-50"}`}
-                      >
-                        All Rating
-                      </button>
-                      <button
-                        onClick={() => setTargetStars("medium")}
-                        className={`px-3 py-1.5 rounded-lg text-xs font-semibold border transition-all ${targetStars === "medium" ? "bg-indigo-50 border-indigo-200 text-indigo-600" : "bg-white border-slate-200 text-slate-500 hover:bg-slate-50"}`}
-                      >
-                        &lt; 4.5 Stars
-                      </button>
-                      <button
-                        onClick={() => setTargetStars("low")}
-                        className={`px-3 py-1.5 rounded-lg text-xs font-semibold border transition-all ${targetStars === "low" ? "bg-indigo-50 border-indigo-200 text-indigo-600" : "bg-white border-slate-200 text-slate-500 hover:bg-slate-50"}`}
-                      >
-                        &lt; 3.5 Stars
-                      </button>
-                    </div>
-                  </div>
-
-                  <button
-                    onClick={handleScanLeads}
-                    disabled={isScanningLeads || !leadNiche || !leadCity}
-                    className="w-full sm:w-auto bg-gradient-to-r from-violet-600 to-indigo-500 hover:opacity-95 text-white font-bold text-xs px-6 py-3 rounded-xl flex items-center justify-center gap-1.5 transition-all shadow-md shadow-indigo-100 cursor-pointer self-end"
-                  >
-                    <Search className="w-4 h-4" />
-                    {isScanningLeads ? "Scanning radar..." : "Scan Area"}
-                  </button>
-                </div>
-              </div>
-
-              {/* Scanned Results */}
-              <div className="bg-white border border-slate-100 rounded-3xl p-5 shadow-sm flex-1 flex flex-col gap-4 min-h-[350px]">
-                <div className="flex justify-between items-center border-b border-slate-50 pb-3">
-                  <h3 className="font-display font-bold text-slate-800 text-sm">Prospect Results</h3>
-                  <span className="text-[10px] font-bold text-indigo-600 bg-indigo-50 px-2.5 py-1 rounded-full uppercase">
-                    {scannedLeads.length} leads listed
-                  </span>
-                </div>
-
-                {scannedLeads.length > 0 ? (
-                  <div className="flex flex-col gap-3 overflow-y-auto max-h-[380px] pr-1.5 scrollbar-thin">
-                    {scannedLeads.map(lead => {
-                      const isSelected = selectedLead?.id === lead.id;
-                      return (
-                        <div 
-                          key={lead.id}
-                          onClick={() => setSelectedLead(lead)}
-                          className={`p-4 rounded-2xl border transition-all cursor-pointer flex flex-col gap-2.5 hover:shadow-md ${
-                            isSelected ? "border-indigo-500 bg-indigo-50/20" : "border-slate-100 bg-slate-50/40 hover:bg-white"
-                          }`}
-                        >
-                          <div className="flex justify-between items-start gap-2">
-                            <div>
-                              <h4 className="font-bold text-xs text-slate-800 flex items-center gap-1.5">
-                                <MapPin className="w-3.5 h-3.5 text-indigo-500" />
-                                {lead.name}
-                              </h4>
-                              <p className="text-[10px] text-slate-400 font-semibold mt-0.5">{lead.formattedAddress}</p>
-                            </div>
-                            <span className="text-[9px] font-bold uppercase tracking-wide text-rose-500 bg-rose-50 border border-rose-100 px-2 py-0.5 rounded-lg flex items-center gap-1 flex-shrink-0">
-                              <Lock className="w-2.5 h-2.5" />
-                              No Website
-                            </span>
-                          </div>
-
-                          <div className="flex items-center justify-between border-t border-dashed border-slate-200/60 pt-2.5">
-                            <div className="flex gap-2">
-                              <span className="text-[9px] font-bold text-amber-600 bg-amber-50 border border-amber-100 px-2 py-0.5 rounded-lg flex items-center gap-1">
-                                <Star className="w-3 h-3 fill-amber-400 text-amber-400" />
-                                {lead.rating} rating
-                              </span>
-                              <span className="text-[9px] font-bold text-slate-500 bg-slate-150 px-2 py-0.5 rounded-lg">
-                                {lead.score}
-                              </span>
-                            </div>
-
-                            <button
-                              onClick={(e) => {
-                                e.stopPropagation();
-                                handleGeneratePitch(lead);
-                              }}
-                              className="bg-indigo-600 hover:bg-indigo-500 text-white font-bold text-[10px] px-3 py-1.5 rounded-xl flex items-center gap-1 transition-all"
-                            >
-                              <Sparkles className="w-3 h-3 text-white" />
-                              Pitch Concept
-                            </button>
-                          </div>
-                        </div>
-                      );
-                    })}
-                  </div>
-                ) : (
-                  <div className="flex-1 flex flex-col items-center justify-center text-center py-12">
-                    <div className="w-12 h-12 rounded-2xl bg-indigo-50 flex items-center justify-center mb-3">
-                      <Compass className="w-6 h-6 text-indigo-500 animate-pulse" />
-                    </div>
-                    <span className="text-xs font-bold text-slate-700">No leads scanned yet</span>
-                    <p className="text-[11px] text-slate-400 max-w-xs mt-1 leading-relaxed">
-                      Enter a niche and location above and click "Scan Area" to pinpoint local businesses with high outreach potential!
-                    </p>
-                  </div>
-                )}
-              </div>
-            </div>
-
-            {/* Right Column: Google Maps Panel */}
-            <div className="lg:col-span-6 flex flex-col gap-5">
-              <div className="bg-white border border-slate-100 rounded-3xl p-4 shadow-sm h-[400px] overflow-hidden relative flex flex-col">
-                <div className="flex justify-between items-center mb-3 px-1">
-                  <span className="text-xs font-bold text-slate-600 uppercase tracking-wider flex items-center gap-1.5">
-                    <Star className="w-4 h-4 text-indigo-500 animate-pulse" />
-                    Interactive Map Canvas
-                  </span>
-                  
-                  {!hasValidMapKey && (
-                    <span className="text-[10px] font-bold text-amber-600 bg-amber-50 px-2 py-0.5 rounded-lg">
-                      Map Sandbox Simulation
-                    </span>
-                  )}
-                </div>
-
-                <div className="flex-1 rounded-2xl overflow-hidden bg-slate-100 border border-slate-200/50 relative">
-                  {hasValidMapKey ? (
-                    <APIProvider apiKey={googleMapsKey} version="weekly">
-                      <Map
-                        center={centerCoord}
-                        zoom={12}
-                        mapId="DEMO_MAP_ID"
-                        internalUsageAttributionIds={['gmp_mcp_codeassist_v1_aistudio']}
-                        style={{ width: '100%', height: '100%' }}
-                      >
-                        {scannedLeads.map((lead) => (
-                          <AdvancedMarker 
-                            key={lead.id} 
-                            position={{ lat: lead.lat, lng: lead.lng }}
-                            onClick={() => setSelectedLead(lead)}
-                          >
-                            <Pin background="#6366F1" glyphColor="#fff" borderColor="#4F46E5" />
-                          </AdvancedMarker>
-                        ))}
-                      </Map>
-                    </APIProvider>
-                  ) : (
-                    // Beautiful custom SVG/CSS vector map visualization
-                    <div className="absolute inset-0 bg-slate-50 flex items-center justify-center select-none overflow-hidden">
-                      {/* Grid overlay */}
-                      <div className="absolute inset-0 bg-[linear-gradient(to_right,#e2e8f0_1px,transparent_1px),linear-gradient(to_bottom,#e2e8f0_1px,transparent_1px)] bg-[size:24px_24px] opacity-40"></div>
-                      
-                      {/* Compass dial */}
-                      <div className="w-72 h-72 rounded-full border border-dashed border-indigo-200 flex items-center justify-center animate-spin-slow opacity-60">
-                        <div className="w-48 h-48 rounded-full border border-dashed border-indigo-300"></div>
-                      </div>
-
-                      {/* Radar animation sweep */}
-                      {isScanningLeads && (
-                        <div className="absolute inset-0 bg-gradient-to-tr from-indigo-500/10 to-transparent animate-pulse rounded-full blur-2xl"></div>
-                      )}
-
-                      {/* Vector Map Pins */}
-                      {scannedLeads.map((lead) => {
-                        const isSelected = selectedLead?.id === lead.id;
-                        // Transform lat/lng coordinates to visual percentage markers relative to centerCoord
-                        const topPct = 50 - (lead.lat - centerCoord.lat) * 2000;
-                        const leftPct = 50 + (lead.lng - centerCoord.lng) * 2000;
-                        return (
-                          <button
-                            key={lead.id}
-                            onClick={() => setSelectedLead(lead)}
-                            className="absolute -translate-x-1/2 -translate-y-1/2 group transition-transform hover:scale-110 active:scale-95 cursor-pointer z-10"
-                            style={{ top: `${topPct}%`, left: `${leftPct}%` }}
-                          >
-                            <div className="relative">
-                              <MapPin className={`w-7 h-7 filter drop-shadow-md transition-colors ${isSelected ? "text-rose-500" : "text-indigo-600 group-hover:text-indigo-500"}`} />
-                              <span className="absolute top-1 left-1.5 text-[8px] font-bold text-white leading-none">
-                                {lead.rating.toFixed(1)}
-                              </span>
-                            </div>
-                          </button>
-                        );
-                      })}
-
-                      {/* Splash prompt overlay if no Map Key */}
-                      <div className="absolute bottom-4 left-4 right-4 bg-white/95 backdrop-blur-sm p-3.5 rounded-2xl border border-slate-150 shadow-md text-center">
-                        <span className="text-[10px] font-bold text-slate-500 flex items-center justify-center gap-1.5">
-                          <KeyRound className="w-3.5 h-3.5 text-indigo-500" />
-                          For real Google Maps integration, configure your Map API Key in Settings under Integration Keys!
-                        </span>
-                      </div>
-                    </div>
-                  )}
-                </div>
-              </div>
-
-              {/* Pitch Outreach Creator */}
-              {selectedLead && (
-                <div className="bg-white border border-slate-100 rounded-3xl p-5 shadow-sm flex flex-col gap-4 animate-in fade-in slide-in-from-bottom-4">
-                  <div className="flex justify-between items-center border-b border-slate-50 pb-2.5">
-                    <div>
-                      <span className="text-[10px] font-bold text-indigo-600 uppercase tracking-wide">Client Pitch Desk</span>
-                      <h3 className="font-display font-bold text-slate-800 text-sm mt-0.5">Target: {selectedLead.name}</h3>
-                    </div>
-                    <button 
-                      onClick={() => setSelectedLead(null)}
-                      className="text-xs text-slate-400 hover:text-slate-600 font-semibold cursor-pointer"
-                    >
-                      Dismiss
-                    </button>
-                  </div>
-
-                  {isGeneratingPitch ? (
-                    <div className="py-12 text-center flex flex-col items-center justify-center">
-                      <Sparkles className="w-8 h-8 text-indigo-500 animate-spin mb-3" />
-                      <span className="text-xs font-semibold text-slate-600">Drafting personalized sales copy...</span>
-                    </div>
-                  ) : generatedPitch ? (
-                    <div className="flex flex-col gap-3">
-                      <div className="flex justify-between items-center bg-slate-50 p-2.5 px-4 rounded-xl border border-slate-100">
-                        <span className="text-xs font-bold text-slate-700 truncate">
-                          Subject: {generatedPitch.subject}
-                        </span>
-                        
-                        <button
-                          onClick={() => {
-                            navigator.clipboard.writeText(`Subject: ${generatedPitch.subject}\n\n${generatedPitch.body}`);
-                            setPitchCopied(true);
-                            setTimeout(() => setPitchCopied(false), 2000);
-                          }}
-                          className="text-[10px] font-bold text-indigo-600 bg-white border border-slate-200 px-2.5 py-1 rounded-lg flex items-center gap-1.5 hover:border-indigo-300"
-                        >
-                          {pitchCopied ? <Check className="w-3 h-3" /> : <Copy className="w-3 h-3" />}
-                          {pitchCopied ? "Copied" : "Copy"}
-                        </button>
-                      </div>
-
-                      <textarea
-                        value={generatedPitch.body}
-                        rows={7}
-                        readOnly
-                        className="w-full bg-slate-50/50 border border-slate-100 rounded-2xl p-4 font-mono text-xs text-slate-600 leading-relaxed focus:outline-none resize-none"
-                      />
-                    </div>
-                  ) : (
-                    <div className="py-6 text-center flex flex-col items-center justify-center bg-slate-50 rounded-2xl border border-dashed border-slate-200">
-                      <Sparkles className="w-6 h-6 text-slate-400 mb-2" />
-                      <span className="text-xs font-bold text-slate-600">AI Pitch Pitchbook ready</span>
-                      <p className="text-[11px] text-slate-400 max-w-xs mt-1">
-                        Click "Pitch Concept" on this prospect to draft an outreach proposal customized for their review stars.
-                      </p>
-                    </div>
-                  )}
-                </div>
-              )}
-            </div>
-          </div>
-        </div>
+            onAddProject(newProj);
+            onSelectProject(newProj);
+            setPrompt(`Build a modern, high-converting website for ${lead.name}, a ${lead.category} business in ${lead.formattedAddress}. Include services, online booking, customer reviews, and interactive contact form.`);
+            onTabChange?.('builder');
+          }}
+          onUpgradePlan={() => onTabChange?.('settings')}
+          onUsageUpdated={() => {
+            if (incrementUses) {
+              incrementUses(0);
+            }
+          }}
+        />
       )}
 
       {/* VIEW: FINANCE HUB */}
       {activeTab === 'finance' && (
+        <Finance 
+          selectedLeadFromFinder={selectedLead}
+          receivingMethod={receivingMethod}
+          onNavigateToSettings={() => {
+            if (onTabChange) {
+              onTabChange('settings');
+            }
+          }}
+        />
+      )}
+      {false && (
         <div className="max-w-5xl mx-auto flex flex-col gap-6 animate-in fade-in duration-300">
           {/* Revenue Ledger Indicators */}
           <div className="grid grid-cols-1 sm:grid-cols-3 gap-6">
@@ -1892,6 +2052,8 @@ export default function MainContent({
             setPlan={setPlan}
             googleMapsKey={googleMapsKey}
             setGoogleMapsKey={setGoogleMapsKey}
+            placesApiKey={placesApiKey}
+            setPlacesApiKey={setPlacesApiKey}
             receivingMethod={receivingMethod}
             setReceivingMethod={setReceivingMethod}
           />
@@ -2242,6 +2404,324 @@ export default function MainContent({
             ✓
           </div>
           <p className="text-xs font-semibold leading-snug">{mainToast}</p>
+        </div>
+      )}
+
+      {/* AI Studio Live Preview Modal Section */}
+      {previewProject && (
+        <div className="fixed inset-0 z-[99999] bg-slate-950/80 backdrop-blur-md flex items-center justify-center p-3 md:p-6 font-sans">
+          <div className="bg-white border border-slate-200 rounded-3xl w-full max-w-6xl h-[92vh] flex flex-col shadow-2xl overflow-hidden animate-in zoom-in-95 duration-200">
+            
+            {/* Header Bar */}
+            <div className="bg-slate-900 text-white px-5 py-3.5 flex flex-col md:flex-row items-center justify-between gap-3 border-b border-slate-800 shrink-0">
+              <div className="flex items-center gap-3">
+                <div className="w-8 h-8 rounded-xl bg-gradient-to-br from-violet-600 to-indigo-600 flex items-center justify-center text-white font-bold">
+                  <Sparkles className="w-4 h-4" />
+                </div>
+                <div>
+                  <div className="flex items-center gap-2">
+                    <h3 className="font-display font-extrabold text-sm text-white">{previewProject.name}</h3>
+                    <span className="text-[10px] font-extrabold text-emerald-400 bg-emerald-500/10 border border-emerald-500/20 px-2 py-0.5 rounded-full uppercase tracking-wider">
+                      AI Studio Preview
+                    </span>
+                  </div>
+                  <p className="text-[10px] text-slate-400 font-medium truncate max-w-md">{previewProject.description}</p>
+                </div>
+              </div>
+
+              {/* Viewport Switcher & Tabs */}
+              <div className="flex items-center gap-3">
+                {/* Viewport Switcher */}
+                <div className="bg-slate-800 p-1 rounded-xl flex items-center gap-1 border border-slate-700/80">
+                  <button
+                    onClick={() => setPreviewViewport('desktop')}
+                    className={`p-1.5 rounded-lg text-xs font-bold transition-all ${
+                      previewViewport === 'desktop' ? 'bg-indigo-600 text-white shadow-sm' : 'text-slate-400 hover:text-white'
+                    }`}
+                    title="Desktop View (100%)"
+                  >
+                    <Monitor className="w-4 h-4" />
+                  </button>
+                  <button
+                    onClick={() => setPreviewViewport('tablet')}
+                    className={`p-1.5 rounded-lg text-xs font-bold transition-all ${
+                      previewViewport === 'tablet' ? 'bg-indigo-600 text-white shadow-sm' : 'text-slate-400 hover:text-white'
+                    }`}
+                    title="Tablet View (768px)"
+                  >
+                    <Tablet className="w-4 h-4" />
+                  </button>
+                  <button
+                    onClick={() => setPreviewViewport('mobile')}
+                    className={`p-1.5 rounded-lg text-xs font-bold transition-all ${
+                      previewViewport === 'mobile' ? 'bg-indigo-600 text-white shadow-sm' : 'text-slate-400 hover:text-white'
+                    }`}
+                    title="Mobile View (375px)"
+                  >
+                    <Smartphone className="w-4 h-4" />
+                  </button>
+                </div>
+
+                {/* View Mode Toggle */}
+                <div className="bg-slate-800 p-1 rounded-xl flex items-center gap-1 border border-slate-700/80">
+                  <button
+                    onClick={() => setPreviewTab('visual')}
+                    className={`px-3 py-1 rounded-lg text-xs font-bold transition-all ${
+                      previewTab === 'visual' ? 'bg-indigo-600 text-white shadow-sm' : 'text-slate-400 hover:text-white'
+                    }`}
+                  >
+                    Visual Canvas
+                  </button>
+                  <button
+                    onClick={() => setPreviewTab('schema')}
+                    className={`px-3 py-1 rounded-lg text-xs font-bold transition-all flex items-center gap-1.5 ${
+                      previewTab === 'schema' ? 'bg-indigo-600 text-white shadow-sm' : 'text-slate-400 hover:text-white'
+                    }`}
+                  >
+                    <Code className="w-3.5 h-3.5" />
+                    Schema JSON
+                  </button>
+                </div>
+
+                {/* Open in full Builder */}
+                <button
+                  onClick={() => {
+                    onSelectProject(previewProject);
+                    setPreviewProject(null);
+                  }}
+                  className="bg-indigo-600 hover:bg-indigo-500 text-white text-xs font-extrabold px-3.5 py-1.5 rounded-xl flex items-center gap-1.5 transition-all cursor-pointer"
+                >
+                  <Laptop className="w-3.5 h-3.5" />
+                  Open Builder
+                </button>
+
+                {/* Close Button */}
+                <button
+                  onClick={() => setPreviewProject(null)}
+                  className="w-8 h-8 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-400 hover:text-white flex items-center justify-center transition-all cursor-pointer"
+                >
+                  <X className="w-4 h-4" />
+                </button>
+              </div>
+            </div>
+
+            {/* Content Area */}
+            <div className="flex-1 bg-slate-100 overflow-y-auto p-4 flex justify-center items-start relative">
+              {previewTab === 'visual' ? (
+                <div 
+                  className={`bg-white shadow-2xl transition-all duration-300 min-h-full border border-slate-200 overflow-hidden ${
+                    previewViewport === 'desktop' ? 'w-full max-w-5xl rounded-2xl' :
+                    previewViewport === 'tablet' ? 'w-[768px] rounded-2xl' :
+                    'w-[375px] rounded-3xl'
+                  }`}
+                  style={{
+                    backgroundColor: previewProject.colors?.background || '#FFFFFF',
+                    color: previewProject.colors?.text || '#0F172A'
+                  }}
+                >
+                  {/* Render Mock Preview Header */}
+                  <div 
+                    className="px-6 py-4 flex items-center justify-between border-b"
+                    style={{ borderColor: `${previewProject.colors?.primary}20` }}
+                  >
+                    <div className="font-display font-extrabold text-lg" style={{ color: previewProject.colors?.primary }}>
+                      {previewProject.name}
+                    </div>
+                    <div className="flex items-center gap-3">
+                      <span className="text-xs font-semibold opacity-75 hidden sm:inline">Features</span>
+                      <span className="text-xs font-semibold opacity-75 hidden sm:inline">Reviews</span>
+                      <button
+                        className="text-xs font-bold px-4 py-2 rounded-xl text-white shadow-sm"
+                        style={{ backgroundColor: previewProject.colors?.primary || '#4F46E5' }}
+                      >
+                        {previewProject.sections?.[0]?.primaryButton?.label || 'Get Started'}
+                      </button>
+                    </div>
+                  </div>
+
+                  {/* Render Sections */}
+                  {previewProject.sections && previewProject.sections.length > 0 ? (
+                    <div className="flex flex-col">
+                      {previewProject.sections.map((sec, idx) => (
+                        <div 
+                          key={sec.id || idx}
+                          className="p-8 md:p-12 border-b last:border-b-0 flex flex-col gap-6"
+                          style={{ borderColor: `${previewProject.colors?.primary}15` }}
+                        >
+                          {sec.type === 'hero' && (
+                            <div className="flex flex-col gap-4 text-center items-center py-6">
+                              {sec.subtitle && (
+                                <span 
+                                  className="text-[10px] font-extrabold uppercase tracking-widest px-3 py-1 rounded-full"
+                                  style={{ 
+                                    backgroundColor: `${previewProject.colors?.primary}15`, 
+                                    color: previewProject.colors?.primary 
+                                  }}
+                                >
+                                  {sec.subtitle}
+                                </span>
+                              )}
+                              <h1 className="font-display font-extrabold text-2xl md:text-4xl max-w-2xl leading-tight">
+                                {sec.title}
+                              </h1>
+                              <p className="text-sm opacity-80 max-w-xl leading-relaxed">
+                                {sec.content}
+                              </p>
+                              <div className="flex items-center gap-3 mt-2">
+                                <button
+                                  className="px-6 py-3 rounded-2xl text-white font-extrabold text-xs shadow-md"
+                                  style={{ backgroundColor: previewProject.colors?.primary }}
+                                >
+                                  {sec.primaryButton?.label || 'Get Started Now'}
+                                </button>
+                                {sec.secondaryButton && (
+                                  <button
+                                    className="px-6 py-3 rounded-2xl font-bold text-xs border"
+                                    style={{ 
+                                      borderColor: previewProject.colors?.primary,
+                                      color: previewProject.colors?.primary 
+                                    }}
+                                  >
+                                    {sec.secondaryButton.label}
+                                  </button>
+                                )}
+                              </div>
+                            </div>
+                          )}
+
+                          {sec.type === 'features' && (
+                            <div className="flex flex-col gap-6">
+                              <div className="text-center">
+                                <h2 className="font-display font-extrabold text-xl md:text-2xl">{sec.title}</h2>
+                                {sec.subtitle && <p className="text-xs opacity-70 mt-1">{sec.subtitle}</p>}
+                              </div>
+                              <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
+                                {sec.items?.map((item, i) => (
+                                  <div 
+                                    key={i} 
+                                    className="p-5 rounded-2xl border"
+                                    style={{ 
+                                      backgroundColor: `${previewProject.colors?.primary}05`,
+                                      borderColor: `${previewProject.colors?.primary}20`
+                                    }}
+                                  >
+                                    <h4 className="font-bold text-sm mb-1">{item.title}</h4>
+                                    <p className="text-xs opacity-75 leading-relaxed">{item.description || item.subtitle}</p>
+                                  </div>
+                                ))}
+                              </div>
+                            </div>
+                          )}
+
+                          {sec.type === 'testimonials' && (
+                            <div className="flex flex-col gap-6">
+                              <div className="text-center">
+                                <h2 className="font-display font-extrabold text-xl md:text-2xl">{sec.title}</h2>
+                              </div>
+                              <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                                {sec.items?.map((item, i) => (
+                                  <div key={i} className="p-5 rounded-2xl bg-white/80 border shadow-sm flex flex-col justify-between gap-3">
+                                    <p className="text-xs italic opacity-85">"{item.quote || item.description}"</p>
+                                    <div className="text-xs font-bold">{item.name || item.title}</div>
+                                  </div>
+                                ))}
+                              </div>
+                            </div>
+                          )}
+
+                          {sec.type === 'contact' && (
+                            <div className="flex flex-col gap-6 max-w-xl mx-auto w-full">
+                              <div className="text-center">
+                                <h2 className="font-display font-extrabold text-xl md:text-2xl">{sec.title}</h2>
+                                <p className="text-xs opacity-75 mt-1">{sec.content}</p>
+                              </div>
+
+                              <form 
+                                onSubmit={(e) => {
+                                  e.preventDefault();
+                                  setContactSubmitted(true);
+                                  setTimeout(() => setContactSubmitted(false), 3000);
+                                }}
+                                className="flex flex-col gap-3 p-5 rounded-2xl border bg-white/60"
+                              >
+                                {contactSubmitted ? (
+                                  <div className="p-4 bg-emerald-50 text-emerald-700 text-xs font-bold rounded-xl text-center flex items-center justify-center gap-2">
+                                    <CheckCircle className="w-4 h-4 text-emerald-600" />
+                                    Message received! We will be in touch shortly.
+                                  </div>
+                                ) : (
+                                  <>
+                                    <input 
+                                      type="text" 
+                                      placeholder="Your Name" 
+                                      required
+                                      className="w-full px-3 py-2 text-xs border rounded-xl bg-white"
+                                    />
+                                    <input 
+                                      type="email" 
+                                      placeholder="Your Email Address" 
+                                      required
+                                      className="w-full px-3 py-2 text-xs border rounded-xl bg-white"
+                                    />
+                                    <textarea 
+                                      rows={3} 
+                                      placeholder="How can we help you?" 
+                                      required
+                                      className="w-full px-3 py-2 text-xs border rounded-xl bg-white resize-none"
+                                    />
+                                    <button
+                                      type="submit"
+                                      className="w-full py-2.5 rounded-xl text-white text-xs font-extrabold cursor-pointer"
+                                      style={{ backgroundColor: previewProject.colors?.primary }}
+                                    >
+                                      Send Inquiry Message
+                                    </button>
+                                  </>
+                                )}
+                              </form>
+                            </div>
+                          )}
+                        </div>
+                      ))}
+                    </div>
+                  ) : (
+                    <div className="p-12 text-center text-slate-400 text-xs font-semibold">
+                      No visual sections available for this draft yet.
+                    </div>
+                  )}
+
+                  {/* Footer */}
+                  <div className="p-6 text-center text-xs opacity-60 border-t">
+                    © {new Date().getFullYear()} {previewProject.name}. Powered by Corvane AI Studio.
+                  </div>
+                </div>
+              ) : (
+                /* Schema View */
+                <div className="w-full max-w-4xl bg-slate-900 rounded-2xl p-6 text-slate-200 font-mono text-xs overflow-x-auto border border-slate-800 shadow-xl relative">
+                  <div className="flex items-center justify-between border-b border-slate-800 pb-3 mb-4">
+                    <span className="text-[10px] font-bold uppercase tracking-widest text-indigo-400">
+                      Project Schema Manifest
+                    </span>
+                    <button
+                      onClick={() => {
+                        navigator.clipboard.writeText(JSON.stringify(previewProject, null, 2));
+                        setCopiedSchema(true);
+                        setTimeout(() => setCopiedSchema(false), 2000);
+                      }}
+                      className="px-3 py-1.5 bg-slate-800 hover:bg-slate-700 text-white rounded-lg text-xs font-bold flex items-center gap-1.5 transition-all cursor-pointer"
+                    >
+                      {copiedSchema ? <Check className="w-3.5 h-3.5 text-emerald-400" /> : <Copy className="w-3.5 h-3.5" />}
+                      {copiedSchema ? 'Copied!' : 'Copy JSON'}
+                    </button>
+                  </div>
+                  <pre className="text-indigo-300 leading-relaxed whitespace-pre-wrap">
+                    {JSON.stringify(previewProject, null, 2)}
+                  </pre>
+                </div>
+              )}
+            </div>
+
+          </div>
         </div>
       )}
 
