@@ -59,7 +59,7 @@ export default function ProjectBuilder({ project, onBack, onUpdateProject, plan 
   const [selectedSectionId, setSelectedSectionId] = useState<string | null>(null);
 
   // Google AI Studio settings and states
-  const [selectedModel, setSelectedModel] = useState<string>('gemini-3.5-flash');
+  const [selectedModel, setSelectedModel] = useState<string>('gemini-3.7-flash');
   const [temperature, setTemperature] = useState<number>(0.7);
   const [maxOutputTokens, setMaxOutputTokens] = useState<number>(2048);
   const [systemInstruction, setSystemInstruction] = useState<string>(
@@ -1197,16 +1197,15 @@ export default function GeneratedLandingPage() {
                   <div className="flex items-center justify-between">
                     <div className="flex flex-col">
                       <span className="text-[10px] font-extrabold text-indigo-600 tracking-wider uppercase">Model Selector</span>
-                      <select
-                        value={selectedModel}
-                        onChange={(e) => setSelectedModel(e.target.value)}
-                        className="bg-white border border-slate-200 rounded-xl px-2.5 py-1.5 text-xs font-bold text-slate-700 focus:outline-none focus:ring-2 focus:ring-indigo-500/20 mt-1 cursor-pointer"
-                      >
-                        <option value="gemini-3.5-flash">Gemini 3.5 Flash (Ultra-Fast & Smart)</option>
-                        <option value="gemini-2.0-flash-lite">Gemini 2.0 Flash-Lite (Fast)</option>
-                        <option value="gemini-1.5-pro">Gemini 1.5 Pro (Rich Copy)</option>
-                        <option value="gemini-1.5-flash">Gemini 1.5 Flash (Default)</option>
-                      </select>
+                        <select
+                          value={selectedModel}
+                          onChange={(e) => setSelectedModel(e.target.value)}
+                          className="bg-white border border-slate-200 rounded-xl px-2.5 py-1.5 text-xs font-bold text-slate-700 focus:outline-none focus:ring-2 focus:ring-indigo-500/20 mt-1 cursor-pointer"
+                        >
+                          <option value="gemini-3.7-flash">Gemini 3.7 Flash (Ultra-Fast & Smart)</option>
+                          <option value="gemini-3.1-pro-preview">Gemini 3.1 Pro (Rich Creative Copy)</option>
+                          <option value="gemini-3.1-flash-lite">Gemini 3.1 Flash Lite (Super Speedy)</option>
+                        </select>
                     </div>
 
                     <button
@@ -1682,7 +1681,7 @@ export default function GeneratedLandingPage() {
           )}
 
           {/* Floating Canvas prompt bar */}
-          <div className="absolute bottom-6 left-1/2 -translate-x-1/2 w-[460px] max-w-full bg-white border border-slate-200 p-2.5 rounded-2xl flex items-center gap-2 shadow-xl z-40 transition-all hover:border-slate-350">
+          <div className="absolute bottom-6 left-1/2 -translate-x-1/2 w-[calc(100vw-2rem)] md:w-[460px] max-w-full bg-white border border-slate-200 p-2.5 rounded-2xl flex items-center gap-2 shadow-xl z-40 transition-all hover:border-slate-350">
             <div className="w-8 h-8 rounded-xl bg-indigo-50 flex items-center justify-center flex-shrink-0">
               <Sparkles className="w-4 h-4 text-indigo-600 animate-pulse" />
             </div>

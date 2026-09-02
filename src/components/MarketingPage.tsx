@@ -701,23 +701,23 @@ export default function MarketingPage({ onLogin, onSearchToGenerate }: Marketing
               </button>
             </div>
             
-            <div className="flex-1 bg-slate-950 border border-slate-800 p-4 rounded-2xl w-full hidden md:block">
-              <div className="flex justify-between items-center text-[10px] text-slate-400 font-mono border-b border-slate-800 pb-2 mb-3">
-                <span>⚡ SCAN RESULT: BOSTON CAFE CHIPS</span>
-                <span className="text-rose-400">● NO WEBSITE</span>
+            <div className="flex-1 bg-white border border-slate-200 p-5 rounded-3xl shadow-sm w-full hidden md:block">
+              <div className="flex justify-between items-center text-[10px] text-slate-500 font-mono border-b border-slate-100 pb-2.5 mb-3">
+                <span className="font-bold text-slate-700">⚡ SCAN RESULT: BOSTON CAFE CHIPS</span>
+                <span className="text-rose-600 font-bold">● NO WEBSITE</span>
               </div>
-              <div className="flex flex-col gap-2">
-                <div className="bg-slate-900 p-3 rounded-lg border border-slate-800 flex flex-col gap-1">
-                  <span className="text-xs font-bold text-slate-100">Copley Artisanal Tea</span>
-                  <span className="text-[9px] text-slate-500">240 Boylston St, Boston, MA</span>
+              <div className="flex flex-col gap-2.5">
+                <div className="bg-slate-50 p-3.5 rounded-2xl border border-slate-200/80 flex flex-col gap-1">
+                  <span className="text-xs font-extrabold text-slate-900">Copley Artisanal Tea</span>
+                  <span className="text-[10px] text-slate-500 font-medium">240 Boylston St, Boston, MA</span>
                   <div className="flex gap-1.5 mt-2">
-                    <span className="text-[9px] bg-rose-500/15 text-rose-300 font-bold px-2 py-0.5 rounded uppercase">Score: 92% Outreach</span>
-                    <span className="text-[9px] bg-indigo-500/15 text-indigo-300 font-bold px-2 py-0.5 rounded uppercase">Rating: 3.4 ★</span>
+                    <span className="text-[9px] bg-rose-50 text-rose-700 border border-rose-200 font-bold px-2 py-0.5 rounded-md uppercase">Score: 92% Outreach</span>
+                    <span className="text-[9px] bg-indigo-50 text-indigo-700 border border-indigo-200 font-bold px-2 py-0.5 rounded-md uppercase">Rating: 3.4 ★</span>
                   </div>
                 </div>
-                <div className="bg-slate-900 p-3 rounded-lg border border-slate-800/50 flex flex-col gap-1 opacity-50">
-                  <span className="text-xs font-bold text-slate-300">Tremont Cafe Bakers</span>
-                  <span className="text-[9px] text-slate-500">Tremont St, Boston</span>
+                <div className="bg-slate-50/60 p-3.5 rounded-2xl border border-slate-200/50 flex flex-col gap-1 opacity-60">
+                  <span className="text-xs font-bold text-slate-700">Tremont Cafe Bakers</span>
+                  <span className="text-[10px] text-slate-500 font-medium">Tremont St, Boston</span>
                 </div>
               </div>
             </div>
@@ -1063,20 +1063,22 @@ export default function MarketingPage({ onLogin, onSearchToGenerate }: Marketing
             <div className="flex flex-col gap-2.5 text-xs">
               <span className="hover:text-white transition-colors cursor-pointer">Privacy Charter</span>
               <span className="hover:text-white transition-colors cursor-pointer">Terms of Service</span>
-              <button 
-                type="button"
-                onClick={() => {
-                  window.history.pushState({}, "", "/admin");
-                  window.dispatchEvent(new Event("popstate"));
-                }}
-                className="text-left text-slate-500 hover:text-slate-300 text-[11px] font-medium transition-colors cursor-pointer mt-1"
-              >
-                <span>Admin Access</span>
-              </button>
             </div>
           </div>
         </div>
       </footer>
+
+      {/* Floating "Start Now" Arrow Button (Non-colliding with Support Chatbot on mobile) */}
+      {isScrolled && (
+        <a
+          href="#pricing"
+          id="landing-floating-start-btn"
+          className="fixed bottom-20 right-4 sm:bottom-6 sm:right-24 z-[9990] bg-gradient-to-r from-violet-600 via-indigo-600 to-purple-600 hover:from-violet-700 hover:to-purple-700 text-white text-xs font-extrabold px-4 py-2.5 rounded-full shadow-xl shadow-indigo-500/20 flex items-center gap-2 hover:scale-105 active:scale-95 transition-all cursor-pointer"
+        >
+          <span>Start Now</span>
+          <ArrowRight className="w-3.5 h-3.5 animate-pulse" />
+        </a>
+      )}
 
       {/* AUTH LOGIN / SIGNUP MODAL */}
       <AnimatePresence>
@@ -1406,20 +1408,6 @@ export default function MarketingPage({ onLogin, onSearchToGenerate }: Marketing
                           <button type="button" onClick={() => setModalTab('login')} className="text-indigo-600 hover:underline font-bold">Sign In</button>
                         </span>
                       )}
-                    </div>
-                    <div>
-                      <button 
-                        type="button" 
-                        onClick={() => {
-                          setModalTab('login');
-                          setLoginEmail("guest@example.com");
-                          setLoginPassword("password123");
-                          setLoginError("");
-                        }}
-                        className="text-slate-500 hover:text-indigo-600 font-bold bg-slate-50 hover:bg-slate-100 px-2.5 py-1 rounded-lg border border-slate-200 transition-colors cursor-pointer"
-                      >
-                        ⚡ Quick Demo Login (guest@example.com)
-                      </button>
                     </div>
                   </div>
                 </form>

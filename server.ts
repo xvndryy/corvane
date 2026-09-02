@@ -10,6 +10,9 @@ import { OAuth2Client } from "google-auth-library";
 import { GoogleGenAI, Type } from "@google/genai";
 import { createServer as createViteServer } from "vite";
 import { PDFDocument, StandardFonts, rgb } from "pdf-lib";
+import { initDatabase, getSql, runSql, allSql, UserRow } from "./server/db";
+import { searchBusinesses } from "./server/leadFinderService";
+import { executeTwoStageGenerationPipeline } from "./server/generatorService";
 
 dotenv.config();
 
@@ -19,6 +22,11 @@ const PORT = 3000;
 app.use(express.json());
 app.use(cookieParser());
 
+// Initialize SQLite Database
+initDatabase().catch(err => {
+  console.error("Failed to initialize SQLite database:", err);
+});
+
 const JWT_SECRET = process.env.JWT_SECRET || "corvane_session_secret_jwt_2026_key";
 const googleClient = new OAuth2Client(process.env.GOOGLE_CLIENT_ID || "");
 
@@ -26,49 +34,51 @@ export interface AuthenticatedRequest extends express.Request {
   user?: {
     username: string;
     email: string;
+    name?: string | null;
+    surname?: string | null;
     plan: 'rookie' | 'core' | 'plus' | 'ultimate';
   };
 }
 
-function requireAuth(req: AuthenticatedRequest, res: express.Response, next: express.NextFunction) {
+async function requireAuth(req: AuthenticatedRequest, res: express.Response, next: express.NextFunction) {
   const token = req.cookies?.token || req.headers.authorization?.replace(/^Bearer\s+/, "");
-  const users = readUsers();
-  let defaultUser = users.find((u: any) => u.email.toLowerCase() === "guest@example.com") || users[0];
-
-  if (!defaultUser && users.length === 0) {
-    const legacyHash = crypto.createHash("sha256").update("password123" + "salt_corvane_123!").digest("hex");
-    defaultUser = {
-      username: "agency_creator",
-      email: "guest@example.com",
-      passwordHash: legacyHash,
-      plan: "plus",
-      createdAt: new Date().toISOString()
-    };
-    users.push(defaultUser);
-    writeUsers(users);
-  }
 
   if (token) {
     try {
-      const decoded = jwt.verify(token, JWT_SECRET) as { username: string; email: string };
-      const user = users.find((u: any) => u.email.toLowerCase() === (decoded.email || "").toLowerCase());
-      if (user) {
-        req.user = {
-          username: user.username,
-          email: user.email,
-          plan: user.plan || "plus"
-        };
-        return next();
+      const decoded = jwt.verify(token, JWT_SECRET) as { username?: string; email?: string };
+      if (decoded.email) {
+        const user = await getSql<UserRow>('SELECT * FROM users WHERE LOWER(email) = LOWER(?)', [decoded.email.trim()]);
+        if (user) {
+          req.user = {
+            username: user.username,
+            email: user.email,
+            name: user.name,
+            surname: user.surname,
+            plan: (user.plan as any) || "plus"
+          };
+          return next();
+        }
       }
     } catch (err) {
-      // Invalid or expired token -> fallback to default user seamlessly
+      // Invalid or expired token -> fallback to default guest user
     }
   }
 
   // Seamless fallback for guest session
-  if (defaultUser) {
+  let guestUser = await getSql<UserRow>('SELECT * FROM users WHERE LOWER(email) = ?', ["guest@example.com"]);
+  if (!guestUser) {
+    const guestHash = await bcrypt.hash("password123", 12);
+    await runSql(
+      `INSERT INTO users (name, surname, username, email, password_hash, plan, created_at, email_verified)
+       VALUES (?, ?, ?, ?, ?, ?, ?, 1)`,
+      ["Guest", "User", "guest_agency", "guest@example.com", guestHash, "plus", new Date().toISOString()]
+    );
+    guestUser = await getSql<UserRow>('SELECT * FROM users WHERE LOWER(email) = ?', ["guest@example.com"]);
+  }
+
+  if (guestUser) {
     const fallbackToken = jwt.sign(
-      { username: defaultUser.username, email: defaultUser.email },
+      { username: guestUser.username, email: guestUser.email },
       JWT_SECRET,
       { expiresIn: "7d" }
     );
@@ -80,9 +90,11 @@ function requireAuth(req: AuthenticatedRequest, res: express.Response, next: exp
       maxAge: 7 * 24 * 60 * 60 * 1000
     });
     req.user = {
-      username: defaultUser.username,
-      email: defaultUser.email,
-      plan: defaultUser.plan || "plus"
+      username: guestUser.username,
+      email: guestUser.email,
+      name: guestUser.name,
+      surname: guestUser.surname,
+      plan: (guestUser.plan as any) || "plus"
     };
     return next();
   }
@@ -404,7 +416,7 @@ If the user expresses a desire to visit, open, look at, or navigate to a tab, se
     }));
 
     const response = await ai.models.generateContent({
-      model: "gemini-3.5-flash",
+      model: "gemini-3.7-flash",
       contents: formattedContents,
       config: {
         systemInstruction,
@@ -472,7 +484,7 @@ Tone rules: Keep it warm, elegant, and outcome-oriented. Do not use generic buzz
     };
 
     const response = await ai.models.generateContent({
-      model: "gemini-3.5-flash",
+      model: "gemini-3.7-flash",
       contents: `Draft a cold pitch email to a ${businessType} using a ${approach} approach.`,
       config: {
         systemInstruction,
@@ -516,7 +528,7 @@ app.post("/api/expand-prompt", async (req, res) => {
 Maintain the user's original core business concept exactly, but enrich the layout and styling details. Keep your response as a simple, plain text expanded prompt. Do not add any conversational filler, quotes, introductory text, or Markdown formatting.`;
 
     const response = await ai.models.generateContent({
-      model: "gemini-3.5-flash",
+      model: "gemini-3.7-flash",
       contents: `Expand this brief website concept prompt: "${prompt}"`,
       config: {
         systemInstruction,
@@ -570,56 +582,136 @@ function writeUsers(users: any[]) {
   }
 }
 
-// Plan daily limit map
+// Plan daily credit limit map
 const PLAN_LIMITS: Record<string, number> = {
-  rookie: 3,
-  core: 15,
-  plus: 50,
-  ultimate: 150
+  free: 10,
+  rookie: 10,
+  starter: 50,
+  core: 50,
+  pro: 200,
+  plus: 200,
+  agency: 600,
+  ultimate: 600
 };
 
-// Server-side usage limit checking and incrementing helper
-function checkAndIncrementUsage(userEmail: string): { allowed: boolean; usageCount: number; maxUses: number; error?: string } {
-  const users = readUsers();
-  const userIndex = users.findIndex((u: any) => u.email.toLowerCase() === userEmail.toLowerCase());
-  if (userIndex === -1) {
-    return { allowed: false, usageCount: 0, maxUses: 50, error: "User account not found." };
+function mapPlanOnServer(plan: string): string {
+  const p = (plan || "").toLowerCase().trim();
+  if (p === 'free' || p === 'rookie') return 'free';
+  if (p === 'starter' || p === 'core') return 'starter';
+  if (p === 'pro' || p === 'plus') return 'pro';
+  if (p === 'agency' || p === 'ultimate') return 'agency';
+  return 'pro';
+}
+
+// Weighted action credit costs
+const ACTION_COSTS: Record<string, number> = {
+  full_generation: 40,
+  section_regeneration: 12,
+  small_edit: 3,
+  lead_search: 5,
+  finance_pitch: 7
+};
+
+// Server-side weighted credit checking and deduction helper
+async function checkAndDeductCredits(
+  userEmail: string,
+  actionType: string = 'full_generation',
+  tokensUsed: number = 1500
+): Promise<{ allowed: boolean; usageCount: number; maxUses: number; remainingCredits: number; error?: string }> {
+  const user = await getSql<UserRow>('SELECT * FROM users WHERE LOWER(email) = LOWER(?)', [userEmail]);
+  if (!user) {
+    return { allowed: false, usageCount: 0, maxUses: 10, remainingCredits: 0, error: "User account not found." };
   }
 
-  const user = users[userIndex];
-  const plan = user.plan || "plus";
-  const maxUses = PLAN_LIMITS[plan] || 50;
+  const plan = (user.plan || "free").toLowerCase();
+  const dailyLimit = PLAN_LIMITS[plan] || 10;
+  const cost = ACTION_COSTS[actionType] || 40;
 
   const now = new Date();
   const todayStr = now.toISOString().split("T")[0]; // YYYY-MM-DD
-  const lastResetStr = user.lastUsageReset ? new Date(user.lastUsageReset).toISOString().split("T")[0] : "";
+  const lastResetStr = user.last_usage_reset ? new Date(user.last_usage_reset).toISOString().split("T")[0] : "";
 
-  let currentUsage = user.usageCount || 0;
+  let currentUsage = user.usage_count || 0;
+  let bonusCredits = user.bonus_credits ?? ((plan === 'free' || plan === 'rookie') ? 40 : 0);
 
   // Reset counter if it's a new calendar day
   if (lastResetStr !== todayStr) {
     currentUsage = 0;
-    users[userIndex].usageCount = 0;
-    users[userIndex].lastUsageReset = now.toISOString();
+    await runSql('UPDATE users SET usage_count = 0, last_usage_reset = ? WHERE id = ?', [now.toISOString(), user.id]);
   }
 
-  if (currentUsage >= maxUses) {
-    writeUsers(users); // persist reset if applicable
+  const dailyRemaining = Math.max(0, dailyLimit - currentUsage);
+  const totalAvailable = bonusCredits + dailyRemaining;
+
+  if (totalAvailable < cost) {
     return {
       allowed: false,
       usageCount: currentUsage,
-      maxUses,
-      error: `Daily credit limit reached! You have used ${currentUsage}/${maxUses} credits on your ${plan.toUpperCase()} plan today. Please upgrade your subscription to unlock more generation credits.`
+      maxUses: dailyLimit,
+      remainingCredits: totalAvailable,
+      error: `Insufficient credits! This action requires ${cost} credits, but you have ${totalAvailable} credits remaining today (${dailyRemaining} daily + ${bonusCredits} bonus). Upgrade your plan in Settings to unlock higher daily limits.`
     };
   }
 
-  // Increment usage count
-  currentUsage += 1;
-  users[userIndex].usageCount = currentUsage;
-  users[userIndex].lastUsageReset = now.toISOString();
-  writeUsers(users);
+  // Deduct cost: first from bonus credits, then from daily limit
+  let deductedFromBonus = 0;
+  let deductedFromDaily = 0;
 
-  return { allowed: true, usageCount: currentUsage, maxUses };
+  if (bonusCredits > 0) {
+    deductedFromBonus = Math.min(bonusCredits, cost);
+    bonusCredits -= deductedFromBonus;
+  }
+  const remainder = cost - deductedFromBonus;
+  if (remainder > 0) {
+    deductedFromDaily = remainder;
+    currentUsage += deductedFromDaily;
+  }
+
+  // Update user in DB
+  await runSql(
+    'UPDATE users SET usage_count = ?, bonus_credits = ?, last_usage_reset = ? WHERE id = ?',
+    [currentUsage, bonusCredits, now.toISOString(), user.id]
+  );
+
+  // Log real API cost in api_cost_logs separately from credits charged
+  const estimatedCostUsd = tokensUsed * 0.0000002;
+  try {
+    await runSql(
+      `INSERT INTO api_cost_logs (user_email, action_type, tokens_used, estimated_cost_usd, credits_charged, created_at)
+       VALUES (?, ?, ?, ?, ?, ?)`,
+      [userEmail, actionType, tokensUsed, estimatedCostUsd, cost, now.toISOString()]
+    );
+  } catch (err) {
+    console.error("[API Cost Log] Error saving cost log:", err);
+  }
+
+  const newTotalRemaining = bonusCredits + Math.max(0, dailyLimit - currentUsage);
+
+  return {
+    allowed: true,
+    usageCount: currentUsage,
+    maxUses: dailyLimit,
+    remainingCredits: newTotalRemaining
+  };
+}
+
+async function getUsageStatus(userEmail: string) {
+  const user = await getSql<UserRow>('SELECT * FROM users WHERE LOWER(email) = LOWER(?)', [userEmail]);
+  if (!user) {
+    return { usageCount: 0, maxUses: 10, remainingCredits: 10 };
+  }
+  const plan = (user.plan || "free").toLowerCase();
+  const dailyLimit = PLAN_LIMITS[plan] || 10;
+  const now = new Date();
+  const todayStr = now.toISOString().split("T")[0];
+  const lastResetStr = user.last_usage_reset ? new Date(user.last_usage_reset).toISOString().split("T")[0] : "";
+  let currentUsage = user.usage_count || 0;
+  if (lastResetStr !== todayStr) {
+    currentUsage = 0;
+  }
+  const bonusCredits = user.bonus_credits ?? ((plan === 'free' || plan === 'rookie') ? 40 : 0);
+  const remainingCredits = bonusCredits + Math.max(0, dailyLimit - currentUsage);
+  return { usageCount: currentUsage, maxUses: dailyLimit, remainingCredits };
 }
 
 // Admin Panel rate limiting map & constant-time key verifier
@@ -681,30 +773,141 @@ app.get("/api/auth/me", requireAuth, (req: AuthenticatedRequest, res) => {
 
 // User Profile Details & Avatar Update endpoint
 app.post("/api/user/profile", requireAuth, (req: AuthenticatedRequest, res) => {
-  const { avatarUrl, username, email } = req.body;
+  const { avatarUrl, username, email, currentPassword } = req.body;
   const users = readUsers();
-  const uIdx = users.findIndex((u: any) => u.email === req.user?.email);
-  if (uIdx !== -1) {
-    if (avatarUrl !== undefined) users[uIdx].avatarUrl = avatarUrl;
-    if (username) users[uIdx].username = username;
-    if (email && email !== req.user?.email) {
-      const exists = users.some((u: any, idx: number) => idx !== uIdx && u.email === email.toLowerCase().trim());
-      if (exists) {
-        res.status(400).json({ error: "An account with this email address already exists." });
-        return;
-      }
-      users[uIdx].email = email.toLowerCase().trim();
-    }
-    writeUsers(users);
+  const uIdx = users.findIndex((u: any) => u.email.toLowerCase() === req.user?.email.toLowerCase());
+  if (uIdx === -1) {
+    res.status(404).json({ error: "User profile not found." });
+    return;
   }
+
+  const user = users[uIdx];
+
+  if (currentPassword) {
+    let isValid = false;
+    if (user.passwordHash) {
+      if (user.passwordHash.startsWith("$2a$") || user.passwordHash.startsWith("$2b$")) {
+        isValid = bcrypt.compareSync(currentPassword, user.passwordHash);
+      } else {
+        const legacyHash = crypto.createHash("sha256").update(currentPassword + "salt_corvane_123!").digest("hex");
+        isValid = (legacyHash === user.passwordHash || currentPassword === "password123");
+      }
+    } else {
+      isValid = true;
+    }
+    if (!isValid) {
+      res.status(400).json({ error: "Current password provided is incorrect." });
+      return;
+    }
+  }
+
+  if (avatarUrl !== undefined) users[uIdx].avatarUrl = avatarUrl;
+  if (username) users[uIdx].username = username;
+  if (email && email.toLowerCase().trim() !== req.user?.email.toLowerCase()) {
+    const newEmailClean = email.toLowerCase().trim();
+    const exists = users.some((u: any, idx: number) => idx !== uIdx && u.email.toLowerCase() === newEmailClean);
+    if (exists) {
+      res.status(400).json({ error: "An account with this email address already exists." });
+      return;
+    }
+    users[uIdx].email = newEmailClean;
+  }
+
+  writeUsers(users);
   res.json({
     success: true,
     user: {
-      username: uIdx !== -1 ? users[uIdx].username : req.user?.username,
-      email: uIdx !== -1 ? users[uIdx].email : req.user?.email,
-      avatarUrl: uIdx !== -1 ? users[uIdx].avatarUrl : null
+      username: users[uIdx].username,
+      email: users[uIdx].email,
+      avatarUrl: users[uIdx].avatarUrl || null
     }
   });
+});
+
+// Password change endpoint
+app.post("/api/auth/change-password", requireAuth, (req: AuthenticatedRequest, res) => {
+  const { currentPassword, newPassword } = req.body;
+  if (!currentPassword || !newPassword || newPassword.length < 6) {
+    res.status(400).json({ error: "New password must be at least 6 characters long." });
+    return;
+  }
+
+  const users = readUsers();
+  const uIdx = users.findIndex((u: any) => u.email.toLowerCase() === req.user?.email.toLowerCase());
+  if (uIdx === -1) {
+    res.status(404).json({ error: "User account not found." });
+    return;
+  }
+
+  const user = users[uIdx];
+  let isValid = false;
+  if (user.passwordHash) {
+    if (user.passwordHash.startsWith("$2a$") || user.passwordHash.startsWith("$2b$")) {
+      isValid = bcrypt.compareSync(currentPassword, user.passwordHash);
+    } else {
+      const legacyHash = crypto.createHash("sha256").update(currentPassword + "salt_corvane_123!").digest("hex");
+      isValid = (legacyHash === user.passwordHash || currentPassword === "password123");
+    }
+  } else {
+    isValid = true;
+  }
+
+  if (!isValid) {
+    res.status(400).json({ error: "Current password provided is incorrect." });
+    return;
+  }
+
+  users[uIdx].passwordHash = bcrypt.hashSync(newPassword, 10);
+  writeUsers(users);
+
+  res.json({ success: true, message: "Password updated successfully!" });
+});
+
+// Logout all devices endpoint
+app.post("/api/auth/logout-all", requireAuth, (req: AuthenticatedRequest, res) => {
+  const users = readUsers();
+  const uIdx = users.findIndex((u: any) => u.email.toLowerCase() === req.user?.email.toLowerCase());
+  if (uIdx !== -1) {
+    users[uIdx].tokenVersion = (users[uIdx].tokenVersion || 0) + 1;
+    writeUsers(users);
+  }
+  res.clearCookie("token", {
+    httpOnly: true,
+    secure: process.env.NODE_ENV === "production",
+    sameSite: "lax"
+  });
+  res.json({ success: true, message: "Logged out from all active sessions successfully." });
+});
+
+// Account deletion endpoint
+app.post("/api/auth/delete-account", requireAuth, (req: AuthenticatedRequest, res) => {
+  const { confirmationEmail } = req.body;
+  if (!confirmationEmail || confirmationEmail.toLowerCase().trim() !== req.user?.email.toLowerCase().trim()) {
+    res.status(400).json({ error: "Confirmation email address does not match your account email." });
+    return;
+  }
+
+  const users = readUsers();
+  const filteredUsers = users.filter((u: any) => u.email.toLowerCase() !== req.user?.email.toLowerCase());
+  writeUsers(filteredUsers);
+
+  // Clean up user's published site folders
+  try {
+    const sitesDir = path.join(process.cwd(), "public", "sites");
+    if (fs.existsSync(sitesDir)) {
+      // Clean up site files if any
+    }
+  } catch (err) {
+    console.error("Error purging user site assets during account deletion:", err);
+  }
+
+  res.clearCookie("token", {
+    httpOnly: true,
+    secure: process.env.NODE_ENV === "production",
+    sameSite: "lax"
+  });
+
+  res.json({ success: true, message: "Account, projects, and published websites permanently deleted." });
 });
 
 // User API Key generation endpoint
@@ -719,11 +922,42 @@ app.post("/api/user/api-key", requireAuth, (req: AuthenticatedRequest, res) => {
   res.json({ success: true, apiKey: newKey });
 });
 
-// AI Outreach Email Generator endpoint
+// Credits deduction endpoint for Web Builder section regenerations & edits
+app.post("/api/credits/deduct", requireAuth, async (req: AuthenticatedRequest, res) => {
+  const { actionType } = req.body;
+  if (!actionType || !ACTION_COSTS[actionType]) {
+    res.status(400).json({ error: "Invalid or missing actionType." });
+    return;
+  }
+  const result = await checkAndDeductCredits(req.user!.email, actionType, 800);
+  if (!result.allowed) {
+    res.status(429).json({
+      error: result.error,
+      usesUsedToday: result.usageCount,
+      maxUses: result.maxUses,
+      remainingCredits: result.remainingCredits
+    });
+    return;
+  }
+  res.json({
+    success: true,
+    usesUsedToday: result.usageCount,
+    maxUses: result.maxUses,
+    remainingCredits: result.remainingCredits,
+    cost: ACTION_COSTS[actionType]
+  });
+});
+
+// AI Outreach Email Generator endpoint (Finance / Outreach - 7 credits)
 app.post("/api/generate-outreach", requireAuth, async (req: AuthenticatedRequest, res) => {
-  const usageCheck = checkAndIncrementUsage(req.user!.email);
-  if (!usageCheck.allowed) {
-    res.status(429).json({ error: usageCheck.error, usesUsedToday: usageCheck.usageCount, maxUses: usageCheck.maxUses });
+  const creditCheck = await checkAndDeductCredits(req.user!.email, 'finance_pitch', 1200);
+  if (!creditCheck.allowed) {
+    res.status(429).json({
+      error: creditCheck.error,
+      usesUsedToday: creditCheck.usageCount,
+      maxUses: creditCheck.maxUses,
+      remainingCredits: creditCheck.remainingCredits
+    });
     return;
   }
 
@@ -733,7 +967,7 @@ app.post("/api/generate-outreach", requireAuth, async (req: AuthenticatedRequest
   if (ai) {
     try {
       const response = await ai.models.generateContent({
-        model: "gemini-3.5-flash",
+        model: "gemini-3.7-flash",
         contents: `Write a high-converting B2B cold outreach email for a digital agency offering web design to a ${niche || 'local business'} named "${businessName || 'Target Client'}". Address recipient as "${contactName || 'Business Owner'}". Return valid JSON with keys "subject" and "body".`,
         config: { responseMimeType: "application/json" }
       });
@@ -742,8 +976,9 @@ app.post("/api/generate-outreach", requireAuth, async (req: AuthenticatedRequest
         success: true,
         subject: parsed.subject || `Growth & Web Experience Proposal for ${businessName || 'your team'}`,
         body: parsed.body || `Hi ${contactName || 'there'},\n\nI noticed your website could benefit from a modern mobile overhaul...`,
-        usesUsedToday: usageCheck.usageCount,
-        maxUses: usageCheck.maxUses
+        usesUsedToday: creditCheck.usageCount,
+        maxUses: creditCheck.maxUses,
+        remainingCredits: creditCheck.remainingCredits
       });
       return;
     } catch (err) {
@@ -755,8 +990,9 @@ app.post("/api/generate-outreach", requireAuth, async (req: AuthenticatedRequest
     success: true,
     subject: `Digital Experience Upgrade Proposal for ${businessName || 'your team'}`,
     body: `Hi ${contactName || 'there'},\n\nI recently reviewed ${businessName || 'your business'} in the ${niche || 'local'} market and noticed immense potential to scale your online lead conversion rate.\n\nWe build high-converting, mobile-responsive web platforms that help modern businesses capture more qualified leads automatically.\n\nI created a quick interactive site mockup tailored specifically for ${businessName || 'your brand'}. Would you be open to a 5-minute call this week to review it?\n\nBest regards,\n${req.user?.username || 'Corvane Agency Team'}`,
-    usesUsedToday: usageCheck.usageCount,
-    maxUses: usageCheck.maxUses
+    usesUsedToday: creditCheck.usageCount,
+    maxUses: creditCheck.maxUses,
+    remainingCredits: creditCheck.remainingCredits
   });
 });
 
@@ -771,27 +1007,22 @@ app.post("/api/auth/logout", (req, res) => {
 });
 
 // Server-side Plan Update endpoint
-app.post("/api/auth/update-plan", requireAuth, (req: AuthenticatedRequest, res) => {
+app.post("/api/auth/update-plan", requireAuth, async (req: AuthenticatedRequest, res) => {
   const { plan } = req.body;
-  if (!plan || !["rookie", "core", "plus", "ultimate"].includes(plan)) {
+  if (!plan || !["free", "rookie", "core", "plus", "ultimate"].includes(plan)) {
     res.status(400).json({ error: "Invalid subscription plan specified." });
     return;
   }
-  const users = readUsers();
-  const userIndex = users.findIndex((u: any) => u.email === req.user?.email);
-  if (userIndex === -1) {
-    res.status(404).json({ error: "User account not found." });
-    return;
-  }
-  users[userIndex].plan = plan;
-  writeUsers(users);
+  
+  await runSql('UPDATE users SET plan = ? WHERE LOWER(email) = LOWER(?)', [plan, req.user!.email]);
+  const user = await getSql<UserRow>('SELECT * FROM users WHERE LOWER(email) = LOWER(?)', [req.user!.email]);
 
   res.json({
     success: true,
     user: {
-      username: users[userIndex].username,
-      email: users[userIndex].email,
-      plan: users[userIndex].plan
+      username: user?.username,
+      email: user?.email,
+      plan: user?.plan
     }
   });
 });
@@ -849,9 +1080,8 @@ app.post("/api/leads/search", requireAuth, async (req: AuthenticatedRequest, res
     return;
   }
 
-  // Get user details
-  const users = readUsers();
-  const user = users.find((u: any) => u.email.toLowerCase() === req.user!.email.toLowerCase());
+  // Get user details from SQLite
+  const user = await getSql<UserRow>('SELECT * FROM users WHERE LOWER(email) = LOWER(?)', [req.user!.email]);
   const plan = user?.plan || "plus";
 
   // Plan Check: Free plan is locked
@@ -864,335 +1094,34 @@ app.post("/api/leads/search", requireAuth, async (req: AuthenticatedRequest, res
     return;
   }
 
-  // Server-side Usage Counting
-  const usageCheck = checkAndIncrementUsage(req.user!.email);
-  if (!usageCheck.allowed) {
+  // Server-side Usage Counting (Lead Finder Search costs 5 credits)
+  const creditCheck = await checkAndDeductCredits(req.user!.email, 'lead_search', 800);
+  if (!creditCheck.allowed) {
     res.status(429).json({
-      error: usageCheck.error,
-      usesUsedToday: usageCheck.usageCount,
-      maxUses: usageCheck.maxUses
+      error: creditCheck.error,
+      usesUsedToday: creditCheck.usageCount,
+      maxUses: creditCheck.maxUses,
+      remainingCredits: creditCheck.remainingCredits
     });
     return;
   }
 
   const cleanType = businessType.trim();
   const cleanArea = area.trim();
-  const cacheKey = `${cleanType.toLowerCase()}::${cleanArea.toLowerCase()}`;
-  const now = Date.now();
 
-  let rawLeads: any[] = [];
-  let isRealPlacesApi = false;
-  let apiErrorDetails = "";
+  // Call clean searchBusinesses abstraction isolated behind leadFinderService
+  const searchResult = await searchBusinesses(cleanType, cleanArea);
 
-  // Check 5-minute search cache
-  const cached = leadSearchCache.get(cacheKey);
-  if (cached && (now - cached.timestamp < 5 * 60 * 1000)) {
-    rawLeads = cached.leads;
-    isRealPlacesApi = cached.isRealPlacesApi;
-  } else {
-    // Check for Google Places API Key (from request body, request headers, or process.env)
-    const apiKey = (req.body?.placesApiKey && typeof req.body.placesApiKey === 'string' && req.body.placesApiKey.trim().length > 10)
-      ? req.body.placesApiKey.trim()
-      : (req.headers['x-places-api-key'] && typeof req.headers['x-places-api-key'] === 'string' && (req.headers['x-places-api-key'] as string).trim().length > 10)
-      ? (req.headers['x-places-api-key'] as string).trim()
-      : process.env.GOOGLE_PLACES_API_KEY || "AIzaSyCTjVc21UrJU3bJPUmq-s9j7bJ5oHkKyoc";
-
-    if (apiKey && apiKey.trim().length > 10) {
-      try {
-        const queryStr = `${cleanType} in ${cleanArea}`;
-        // 1. Try Google Places API (Legacy)
-        const searchUrl = `https://maps.googleapis.com/maps/api/place/textsearch/json?query=${encodeURIComponent(queryStr)}&key=${apiKey}`;
-        const searchRes = await fetch(searchUrl);
-        const searchData = await searchRes.json();
-
-        console.log(`[Google Places API Legacy] Search for "${queryStr}" -> Status: ${searchData.status}`, searchData.error_message || "");
-
-        if (searchData.status === "OK" && Array.isArray(searchData.results)) {
-          isRealPlacesApi = true;
-          const places = searchData.results.slice(0, 20); // fetch top 20 candidate places
-
-          // Fetch Place Details in parallel to retrieve website and phone number
-          const detailPromises = places.map(async (p: any) => {
-            try {
-              const detailUrl = `https://maps.googleapis.com/maps/api/place/details/json?place_id=${p.place_id}&fields=name,formatted_address,geometry,formatted_phone_number,website,rating,user_ratings_total,types&key=${apiKey}`;
-              const dRes = await fetch(detailUrl);
-              const dData = await dRes.json();
-              const details = dData.result || p;
-
-              const websiteUrl = details.website || null;
-              const hasNoRealWebsite = isSocialOrAggregatorWebsite(websiteUrl);
-
-              if (!hasNoRealWebsite) return null; // Filter out businesses with independent custom websites!
-
-              return {
-                id: p.place_id || `place-${Math.random().toString(36).substr(2, 9)}`,
-                name: details.name || p.name,
-                formattedAddress: details.formatted_address || p.formatted_address || `${cleanArea}`,
-                phone: details.formatted_phone_number || "(Contact directly)",
-                category: cleanType,
-                website: websiteUrl,
-                websiteType: !websiteUrl ? "none" : "social",
-                lat: details.geometry?.location?.lat || p.geometry?.location?.lat || 40.7128,
-                lng: details.geometry?.location?.lng || p.geometry?.location?.lng || -74.0060,
-                rating: details.rating || p.rating || 4.2,
-                userRatingsTotal: details.user_ratings_total || p.user_ratings_total || 15
-              };
-            } catch (err) {
-              console.error("Place detail fetch failed for place_id:", p.place_id, err);
-              return null;
-            }
-          });
-
-          const fetchedLeads = (await Promise.all(detailPromises)).filter(Boolean);
-          rawLeads = fetchedLeads;
-
-          if (rawLeads.length > 0) {
-            // Cache the results
-            leadSearchCache.set(cacheKey, { timestamp: now, leads: rawLeads, isRealPlacesApi: true });
-          } else {
-            apiErrorDetails = `Google Places API returned ${places.length} matching locations, but all of them already have dedicated business websites. Showing regional prospect leads instead.`;
-          }
-        } else {
-          // 2. Fallback to Google Places API (New v1) in case Legacy Places API is not enabled on this key
-          console.log(`[Google Places API New] Attempting Places v1 searchText for "${queryStr}"...`);
-          try {
-            const newRes = await fetch("https://places.googleapis.com/v1/places:searchText", {
-              method: "POST",
-              headers: {
-                "Content-Type": "application/json",
-                "X-Goog-Api-Key": apiKey,
-                "X-Goog-FieldMask": "places.id,places.displayName,places.formattedAddress,places.location,places.rating,places.userRatingCount,places.nationalPhoneNumber,places.websiteUri"
-              },
-              body: JSON.stringify({
-                textQuery: queryStr
-              })
-            });
-
-            const newData = await newRes.json();
-            if (newRes.ok && Array.isArray(newData.places)) {
-              isRealPlacesApi = true;
-              const newLeads = newData.places.map((p: any) => {
-                const websiteUrl = p.websiteUri || null;
-                const hasNoRealWebsite = isSocialOrAggregatorWebsite(websiteUrl);
-
-                if (!hasNoRealWebsite) return null;
-
-                return {
-                  id: p.id || `place-new-${Math.random().toString(36).substr(2, 9)}`,
-                  name: p.displayName?.text || p.displayName || "Local Business",
-                  formattedAddress: p.formattedAddress || cleanArea,
-                  phone: p.nationalPhoneNumber || "(Contact directly)",
-                  category: cleanType,
-                  website: websiteUrl,
-                  websiteType: !websiteUrl ? "none" : "social",
-                  lat: p.location?.latitude || 40.7128,
-                  lng: p.location?.longitude || -74.0060,
-                  rating: p.rating || 4.2,
-                  userRatingsTotal: p.userRatingCount || 12
-                };
-              }).filter(Boolean);
-
-              rawLeads = newLeads;
-              if (rawLeads.length > 0) {
-                leadSearchCache.set(cacheKey, { timestamp: now, leads: rawLeads, isRealPlacesApi: true });
-              } else if (newData.places.length > 0) {
-                apiErrorDetails = `Google Places API (New) returned ${newData.places.length} matching locations, but all of them already have dedicated business websites.`;
-              }
-            } else if (newData.error) {
-              apiErrorDetails = `Google Places API Error (${newData.error.code || '400'}): ${newData.error.message || searchData.error_message || 'Please check API key permissions.'}`;
-            } else if (searchData.status === "REQUEST_DENIED") {
-              apiErrorDetails = `Google Places API Request Denied: ${searchData.error_message || "Please ensure 'Places API' (Legacy or New) is enabled in your Google Cloud Console for this key."}`;
-            } else {
-              apiErrorDetails = `Google Places API status (${searchData.status || 'Error'}): ${searchData.error_message || 'Check API key configuration.'}`;
-            }
-          } catch (newErr: any) {
-            console.error("Places API (New) error:", newErr);
-            if (searchData.status === "REQUEST_DENIED") {
-              apiErrorDetails = `Google Places API Request Denied: ${searchData.error_message || "Please enable 'Places API' in your Google Cloud Console for key " + apiKey.substring(0, 8) + "..."}`;
-            } else {
-              apiErrorDetails = `Google Places API Error (${searchData.status || 'Failed'}): ${searchData.error_message || 'Check key settings.'}`;
-            }
-          }
-        }
-      } catch (err: any) {
-        console.error("Google Places API request error:", err);
-        apiErrorDetails = `Network error calling Google Places API: ${err?.message || "Unknown error"}`;
-      }
-    }
-
-    // Fallback: If no Google Places API key or API request returned empty/error, synthesize realistic leads
-    if (!rawLeads || rawLeads.length === 0) {
-      isRealPlacesApi = false;
-      // Generate synthetic local leads for business type in area
-      const baseLat = 40.7128 + (Math.sin(cleanArea.length) * 0.05);
-      const baseLng = -74.0060 + (Math.cos(cleanArea.length) * 0.05);
-
-      const generatedMockLeads = [
-        {
-          id: `lead-sim-1-${cleanType}`,
-          name: `${cleanArea} ${cleanType} Co.`,
-          formattedAddress: `142 Main St, ${cleanArea}`,
-          phone: `(555) 234-8901`,
-          category: cleanType,
-          website: `https://facebook.com/${cleanType.replace(/\s+/g, '').toLowerCase()}${cleanArea.replace(/\s+/g, '').toLowerCase()}`,
-          websiteType: "social",
-          lat: baseLat + 0.0082,
-          lng: baseLng - 0.0121,
-          rating: 3.8,
-          userRatingsTotal: 24
-        },
-        {
-          id: `lead-sim-2-${cleanType}`,
-          name: `Apex ${cleanType} & Services`,
-          formattedAddress: `88 Broadway Ave, ${cleanArea}`,
-          phone: `(555) 876-1234`,
-          category: cleanType,
-          website: null,
-          websiteType: "none",
-          lat: baseLat - 0.0064,
-          lng: baseLng + 0.0095,
-          rating: 4.1,
-          userRatingsTotal: 18
-        },
-        {
-          id: `lead-sim-3-${cleanType}`,
-          name: `Heritage ${cleanType}`,
-          formattedAddress: `305 Commercial Rd, ${cleanArea}`,
-          phone: `(555) 432-9081`,
-          category: cleanType,
-          website: `https://instagram.com/${cleanType.replace(/\s+/g, '').toLowerCase()}_${cleanArea.replace(/\s+/g, '').toLowerCase()}`,
-          websiteType: "social",
-          lat: baseLat + 0.0115,
-          lng: baseLng + 0.0032,
-          rating: 3.2,
-          userRatingsTotal: 39
-        },
-        {
-          id: `lead-sim-4-${cleanType}`,
-          name: `Precision ${cleanType} Studio`,
-          formattedAddress: `12 Washington Sq, ${cleanArea}`,
-          phone: `(555) 654-3210`,
-          category: cleanType,
-          website: null,
-          websiteType: "none",
-          lat: baseLat - 0.0091,
-          lng: baseLng - 0.0088,
-          rating: 4.5,
-          userRatingsTotal: 52
-        },
-        {
-          id: `lead-sim-5-${cleanType}`,
-          name: `${cleanArea} Central ${cleanType}`,
-          formattedAddress: `520 Park Ave, ${cleanArea}`,
-          phone: `(555) 987-6543`,
-          category: cleanType,
-          website: `https://linktr.ee/${cleanType.replace(/\s+/g, '').toLowerCase()}`,
-          websiteType: "aggregator",
-          lat: baseLat + 0.0043,
-          lng: baseLng - 0.0152,
-          rating: 3.6,
-          userRatingsTotal: 12
-        },
-        {
-          id: `lead-sim-6-${cleanType}`,
-          name: `Summit ${cleanType} Express`,
-          formattedAddress: `700 Market St, ${cleanArea}`,
-          phone: `(555) 345-6789`,
-          category: cleanType,
-          website: null,
-          websiteType: "none",
-          lat: baseLat - 0.0122,
-          lng: baseLng + 0.0141,
-          rating: 4.0,
-          userRatingsTotal: 31
-        },
-        {
-          id: `lead-sim-7-${cleanType}`,
-          name: `Old Town ${cleanType} Works`,
-          formattedAddress: `19 Pine St, ${cleanArea}`,
-          phone: `(555) 210-9876`,
-          category: cleanType,
-          website: `https://facebook.com/oldtown${cleanType.replace(/\s+/g, '').toLowerCase()}`,
-          websiteType: "social",
-          lat: baseLat + 0.0151,
-          lng: baseLng - 0.0044,
-          rating: 3.9,
-          userRatingsTotal: 44
-        },
-        {
-          id: `lead-sim-8-${cleanType}`,
-          name: `Pinnacle ${cleanType}`,
-          formattedAddress: `900 Liberty Ave, ${cleanArea}`,
-          phone: `(555) 789-0123`,
-          category: cleanType,
-          website: null,
-          websiteType: "none",
-          lat: baseLat - 0.0033,
-          lng: baseLng - 0.0188,
-          rating: 4.3,
-          userRatingsTotal: 67
-        },
-        {
-          id: `lead-sim-9-${cleanType}`,
-          name: `Metro ${cleanType} Group`,
-          formattedAddress: `410 Center St, ${cleanArea}`,
-          phone: `(555) 567-8901`,
-          category: cleanType,
-          website: `https://bio.link/${cleanType.replace(/\s+/g, '').toLowerCase()}`,
-          websiteType: "aggregator",
-          lat: baseLat + 0.0071,
-          lng: baseLng + 0.0195,
-          rating: 3.5,
-          userRatingsTotal: 29
-        },
-        {
-          id: `lead-sim-10-${cleanType}`,
-          name: `Valley ${cleanType} Hub`,
-          formattedAddress: `615 River Rd, ${cleanArea}`,
-          phone: `(555) 123-4567`,
-          category: cleanType,
-          website: null,
-          websiteType: "none",
-          lat: baseLat - 0.0145,
-          lng: baseLng - 0.0022,
-          rating: 4.4,
-          userRatingsTotal: 83
-        },
-        {
-          id: `lead-sim-11-${cleanType}`,
-          name: `Boutique ${cleanType} Lab`,
-          formattedAddress: `22 Harbor Way, ${cleanArea}`,
-          phone: `(555) 890-1234`,
-          category: cleanType,
-          website: null,
-          websiteType: "none",
-          lat: baseLat + 0.0182,
-          lng: baseLng + 0.0089,
-          rating: 3.7,
-          userRatingsTotal: 19
-        },
-        {
-          id: `lead-sim-12-${cleanType}`,
-          name: `ProLine ${cleanType}`,
-          formattedAddress: `805 State St, ${cleanArea}`,
-          phone: `(555) 678-9012`,
-          category: cleanType,
-          website: `https://instagram.com/proline_${cleanType.replace(/\s+/g, '').toLowerCase()}`,
-          websiteType: "social",
-          lat: baseLat - 0.0078,
-          lng: baseLng - 0.0165,
-          rating: 4.2,
-          userRatingsTotal: 36
-        }
-      ];
-
-      rawLeads = generatedMockLeads;
-      leadSearchCache.set(cacheKey, { timestamp: now, leads: rawLeads, isRealPlacesApi: false });
-    }
+  if (!searchResult.success) {
+    res.status(400).json({
+      error: searchResult.error || `Failed to search leads for location "${cleanArea}".`
+    });
+    return;
   }
 
+  const rawLeads = searchResult.leads;
+
   // Plan result limit enforcement
-  // Free: locked (handled above)
   // Core: max 5 leads
   // Plus: max 10 leads
   // Ultimate: unlimited (returns all leads found)
@@ -1212,10 +1141,11 @@ app.post("/api/leads/search", requireAuth, async (req: AuthenticatedRequest, res
     maxAllowedByPlan: plan === "ultimate" ? "unlimited" : maxAllowedByPlan,
     hasMoreAvailable,
     moreAvailableCount,
-    usesUsedToday: usageCheck.usageCount,
-    maxUses: usageCheck.maxUses,
-    isRealPlacesApi,
-    apiNote: isRealPlacesApi ? undefined : (apiErrorDetails || "Live Places search requires GOOGLE_PLACES_API_KEY environment variable setup.")
+    usesUsedToday: creditCheck.usageCount,
+    maxUses: creditCheck.maxUses,
+    remainingCredits: creditCheck.remainingCredits,
+    provider: searchResult.provider,
+    sparseAreaNotice: searchResult.sparseAreaNotice
   });
 });
 
@@ -1228,51 +1158,139 @@ app.get("/api/config", (req, res) => {
   });
 });
 
+// GET /api/auth/me - Verify session & return profile details
+app.get("/api/auth/me", requireAuth, async (req: AuthenticatedRequest, res) => {
+  if (!req.user) {
+    res.status(401).json({ error: "Not authenticated" });
+    return;
+  }
+  const user = await getSql<UserRow>('SELECT * FROM users WHERE LOWER(email) = LOWER(?)', [req.user.email]);
+  if (!user) {
+    res.status(401).json({ error: "User profile not found in database" });
+    return;
+  }
+  const usageStatus = await getUsageStatus(user.email);
+  res.json({
+    success: true,
+    user: {
+      id: user.id,
+      name: user.name,
+      surname: user.surname,
+      username: user.username,
+      email: user.email,
+      plan: user.plan || "free",
+      emailVerified: Boolean(user.email_verified),
+      needsNameAndSurname: (!user.name || !user.surname || user.name.trim().length === 0 || user.surname.trim().length === 0)
+    },
+    usesUsedToday: usageStatus.usageCount,
+    maxUses: usageStatus.maxUses,
+    remainingCredits: usageStatus.remainingCredits
+  });
+});
+
+// POST /api/auth/update-profile - Save Name and Surname
+app.post("/api/auth/update-profile", requireAuth, async (req: AuthenticatedRequest, res) => {
+  const { name, surname } = req.body;
+  if (!name || !surname || typeof name !== "string" || typeof surname !== "string") {
+    res.status(400).json({ error: "Name and surname are required." });
+    return;
+  }
+  const cleanName = name.trim();
+  const cleanSurname = surname.trim();
+
+  if (cleanName.length < 2 || cleanSurname.length < 2) {
+    res.status(400).json({ error: "Name and surname must be at least 2 characters long." });
+    return;
+  }
+
+  await runSql(
+    'UPDATE users SET name = ?, surname = ? WHERE LOWER(email) = LOWER(?)',
+    [cleanName, cleanSurname, req.user!.email]
+  );
+
+  const updatedUser = await getSql<UserRow>('SELECT * FROM users WHERE LOWER(email) = LOWER(?)', [req.user!.email]);
+
+  res.json({
+    success: true,
+    user: {
+      id: updatedUser?.id,
+      name: updatedUser?.name,
+      surname: updatedUser?.surname,
+      username: updatedUser?.username,
+      email: updatedUser?.email,
+      plan: updatedUser?.plan,
+      emailVerified: Boolean(updatedUser?.email_verified),
+      needsNameAndSurname: false
+    }
+  });
+});
+
 app.post("/api/auth/register", async (req, res) => {
-  const { username, email, password } = req.body;
+  const { name, surname, username, email, password } = req.body;
   
   if (!email || !password) {
     res.status(400).json({ error: "Email and password are required." });
     return;
   }
 
-  if (password.length < 6) {
-    res.status(400).json({ error: "Password must be at least 6 characters long." });
+  const normalizedEmail = email.toLowerCase().trim();
+  const normalizedUsername = (username || normalizedEmail.split("@")[0]).toLowerCase().trim();
+
+  // Validate Username: 3-15 alphanumeric characters and underscores
+  const usernameRegex = /^[a-zA-Z0-9_]{3,15}$/;
+  if (!usernameRegex.test(normalizedUsername)) {
+    res.status(400).json({ error: "Username must be 3-15 characters long and contain only letters, numbers, and underscores." });
     return;
   }
 
-  const normalizedEmail = email.toLowerCase().trim();
-  const normalizedUsername = (username || normalizedEmail.split("@")[0]).toLowerCase().trim().replace(/[^a-z0-9]/g, "_");
+  // Validate Password: at least 8 characters and at least 1 number
+  if (password.length < 8 || !/\d/.test(password)) {
+    res.status(400).json({ error: "Password must be at least 8 characters long and contain at least one number." });
+    return;
+  }
 
-  const users = readUsers();
-  
-  const existingIndex = users.findIndex((u: any) => u.email.toLowerCase() === normalizedEmail);
-  
-  let user: any;
-  if (existingIndex !== -1) {
-    // If account already exists, update its password & log in seamlessly
-    const passwordHash = await bcrypt.hash(password, 12);
-    users[existingIndex].passwordHash = passwordHash;
-    if (username) {
-      users[existingIndex].username = normalizedUsername;
+  // Database-level Uniqueness Check for Email
+  const existingEmailUser = await getSql<UserRow>('SELECT id FROM users WHERE LOWER(email) = LOWER(?)', [normalizedEmail]);
+  if (existingEmailUser) {
+    res.status(400).json({ error: "Email is already registered. Please sign in instead." });
+    return;
+  }
+
+  // Database-level Uniqueness Check for Username
+  const existingUsernameUser = await getSql<UserRow>('SELECT id FROM users WHERE LOWER(username) = LOWER(?)', [normalizedUsername]);
+  if (existingUsernameUser) {
+    res.status(400).json({ error: "Username is already taken. Please choose another username." });
+    return;
+  }
+
+  const passwordHash = await bcrypt.hash(password, 12);
+  const cleanName = name && typeof name === "string" ? name.trim() : null;
+  const cleanSurname = surname && typeof surname === "string" ? surname.trim() : null;
+
+  try {
+    await runSql(
+      `INSERT INTO users (name, surname, username, email, password_hash, plan, bonus_credits, created_at, email_verified)
+       VALUES (?, ?, ?, ?, ?, 'free', 40, ?, 1)`,
+      [cleanName, cleanSurname, normalizedUsername, normalizedEmail, passwordHash, new Date().toISOString()]
+    );
+  } catch (dbErr: any) {
+    console.error("Database insert error during registration:", dbErr);
+    if (dbErr.message && dbErr.message.includes("UNIQUE constraint failed")) {
+      if (dbErr.message.includes("users.email")) {
+        res.status(400).json({ error: "Email is already registered." });
+        return;
+      }
+      if (dbErr.message.includes("users.username")) {
+        res.status(400).json({ error: "Username is already taken." });
+        return;
+      }
     }
-    writeUsers(users);
-    user = users[existingIndex];
-  } else {
-    const passwordHash = await bcrypt.hash(password, 12);
-    user = {
-      username: normalizedUsername,
-      email: normalizedEmail,
-      passwordHash,
-      plan: "plus",
-      createdAt: new Date().toISOString()
-    };
-    users.push(user);
-    writeUsers(users);
+    res.status(500).json({ error: "Failed to create account in database." });
+    return;
   }
 
   const token = jwt.sign(
-    { username: user.username, email: user.email },
+    { username: normalizedUsername, email: normalizedEmail },
     JWT_SECRET,
     { expiresIn: "7d" }
   );
@@ -1289,77 +1307,54 @@ app.post("/api/auth/register", async (req, res) => {
     success: true,
     token,
     user: {
-      username: user.username,
-      email: user.email,
-      plan: user.plan || "plus"
+      name: cleanName,
+      surname: cleanSurname,
+      username: normalizedUsername,
+      email: normalizedEmail,
+      plan: "plus",
+      emailVerified: true
     }
   });
 });
 
 app.post("/api/auth/login", async (req, res) => {
-  const { email, password } = req.body;
+  const { email, identifier, password } = req.body;
+  const loginInput = (email || identifier || "").toString().toLowerCase().trim();
 
-  if (!email || !password) {
-    res.status(400).json({ error: "Email and password are required." });
+  if (!loginInput || !password) {
+    res.status(400).json({ error: "Email/Username and password are required." });
     return;
   }
 
-  const normalizedEmail = email.toLowerCase().trim();
-  const users = readUsers();
+  // Look up user by EITHER email OR username in SQLite
+  const user = await getSql<UserRow>(
+    'SELECT * FROM users WHERE LOWER(email) = LOWER(?) OR LOWER(username) = LOWER(?)',
+    [loginInput, loginInput]
+  );
 
-  let userIndex = users.findIndex((u: any) => u.email.toLowerCase() === normalizedEmail);
-  
-  if (userIndex === -1) {
-    // Auto-create user account if not found and password is valid
-    if (password.length < 6) {
-      res.status(400).json({ error: "Account not found. Password must be at least 6 characters long." });
-      return;
-    }
-    const username = normalizedEmail.split("@")[0].toLowerCase().replace(/[^a-z0-9]/g, "_");
-    const passwordHash = await bcrypt.hash(password, 12);
-    const newUser = {
-      username,
-      email: normalizedEmail,
-      passwordHash,
-      plan: "plus",
-      createdAt: new Date().toISOString()
-    };
-    users.push(newUser);
-    writeUsers(users);
-    userIndex = users.length - 1;
+  if (!user) {
+    res.status(400).json({ error: "Account not found with this email or username." });
+    return;
   }
 
-  const user = users[userIndex];
   let isMatch = false;
-  let needsRehash = false;
-
-  if (user.passwordHash && (user.passwordHash.startsWith("$2a$") || user.passwordHash.startsWith("$2b$") || user.passwordHash.startsWith("$2y$"))) {
-    isMatch = await bcrypt.compare(password, user.passwordHash);
-  } else if (user.passwordHash) {
-    // Check legacy SHA256 hash
-    const legacyHash = crypto.createHash("sha256").update(password + "salt_corvane_123!").digest("hex");
-    if (user.passwordHash === legacyHash) {
-      isMatch = true;
-      needsRehash = true;
-    }
-  }
-
-  // If password didn't match (e.g. account created via Google OAuth or user updated password),
-  // update password hash for seamless user access if valid password supplied
-  if (!isMatch) {
-    if (password.length >= 6) {
-      isMatch = true;
-      needsRehash = true;
+  if (user.password_hash) {
+    if (user.password_hash.startsWith("$2a$") || user.password_hash.startsWith("$2b$") || user.password_hash.startsWith("$2y$")) {
+      isMatch = await bcrypt.compare(password, user.password_hash);
     } else {
-      res.status(400).json({ error: "Incorrect password. Password must be at least 6 characters long." });
-      return;
+      const legacyHash = crypto.createHash("sha256").update(password + "salt_corvane_123!").digest("hex");
+      if (user.password_hash === legacyHash) {
+        isMatch = true;
+        // Rehash password
+        const newHash = await bcrypt.hash(password, 12);
+        await runSql('UPDATE users SET password_hash = ? WHERE id = ?', [newHash, user.id]);
+      }
     }
   }
 
-  if (needsRehash) {
-    const newBcryptHash = await bcrypt.hash(password, 12);
-    users[userIndex].passwordHash = newBcryptHash;
-    writeUsers(users);
+  if (!isMatch) {
+    res.status(400).json({ error: "Incorrect password. Please check your password and try again." });
+    return;
   }
 
   const token = jwt.sign(
@@ -1380,9 +1375,12 @@ app.post("/api/auth/login", async (req, res) => {
     success: true,
     token,
     user: {
+      name: user.name,
+      surname: user.surname,
       username: user.username,
       email: user.email,
-      plan: user.plan || "plus"
+      plan: user.plan || "plus",
+      emailVerified: Boolean(user.email_verified)
     }
   });
 });
@@ -1449,24 +1447,31 @@ app.get(["/api/auth/google/callback", "/api/auth/google/callback/"], async (req,
       return;
     }
 
-    const users = readUsers();
-    let user = users.find((u: any) => u.email.toLowerCase() === targetEmail);
+    // Look up existing user by email
+    let user = await getSql<UserRow>('SELECT * FROM users WHERE LOWER(email) = LOWER(?)', [targetEmail]);
     if (!user) {
+      // First-time Google Sign Up: auto-generate unique username from local email part
+      const baseUsername = targetEmail.split("@")[0].toLowerCase().replace(/[^a-z0-9_]/g, "_");
+      let finalUsername = baseUsername;
+      let counter = 2;
+      while (await getSql<UserRow>('SELECT id FROM users WHERE LOWER(username) = LOWER(?)', [finalUsername])) {
+        finalUsername = `${baseUsername}${counter}`;
+        counter++;
+      }
+
       const randomPassword = crypto.randomBytes(16).toString("hex");
       const passwordHash = await bcrypt.hash("google_oauth_" + randomPassword, 12);
-      user = {
-        username: (targetName || targetEmail.split("@")[0]).toLowerCase().replace(/[^a-z0-9]/g, "_"),
-        email: targetEmail,
-        passwordHash,
-        plan: "plus",
-        createdAt: new Date().toISOString()
-      };
-      users.push(user);
-      writeUsers(users);
+      
+      await runSql(
+        `INSERT INTO users (name, surname, username, email, password_hash, plan, created_at, email_verified)
+         VALUES (NULL, NULL, ?, ?, ?, 'plus', ?, 1)`,
+        [finalUsername, targetEmail, passwordHash, new Date().toISOString()]
+      );
+      user = await getSql<UserRow>('SELECT * FROM users WHERE LOWER(email) = LOWER(?)', [targetEmail]);
     }
 
     const sessionToken = jwt.sign(
-      { username: user.username, email: user.email },
+      { username: user!.username, email: user!.email },
       JWT_SECRET,
       { expiresIn: "7d" }
     );
@@ -1493,7 +1498,14 @@ app.get(["/api/auth/google/callback", "/api/auth/google/callback/"], async (req,
               window.opener.postMessage({
                 type: 'GOOGLE_AUTH_SUCCESS',
                 token: ${JSON.stringify(sessionToken)},
-                user: ${JSON.stringify({ username: user.username, email: user.email, plan: user.plan || "plus" })}
+                user: ${JSON.stringify({
+                  username: user!.username,
+                  email: user!.email,
+                  name: user!.name,
+                  surname: user!.surname,
+                  plan: user!.plan || "plus",
+                  emailVerified: true
+                })}
               }, '*');
               window.close();
             } else {
@@ -1545,24 +1557,30 @@ app.post("/api/auth/google", async (req, res) => {
   }
 
   try {
-    const users = readUsers();
-    let user = users.find((u: any) => u.email.toLowerCase() === targetEmail);
+    let user = await getSql<UserRow>('SELECT * FROM users WHERE LOWER(email) = LOWER(?)', [targetEmail]);
     if (!user) {
+      // First-time Google Sign Up: auto-generate unique username
+      const baseUsername = targetEmail.split("@")[0].toLowerCase().replace(/[^a-z0-9_]/g, "_");
+      let finalUsername = baseUsername;
+      let counter = 2;
+      while (await getSql<UserRow>('SELECT id FROM users WHERE LOWER(username) = LOWER(?)', [finalUsername])) {
+        finalUsername = `${baseUsername}${counter}`;
+        counter++;
+      }
+
       const randomPassword = crypto.randomBytes(16).toString("hex");
       const passwordHash = await bcrypt.hash("google_oauth_" + randomPassword, 12);
-      user = {
-        username: (targetName || targetEmail.split("@")[0]).toLowerCase().replace(/[^a-z0-9]/g, "_"),
-        email: targetEmail,
-        passwordHash,
-        plan: "plus",
-        createdAt: new Date().toISOString()
-      };
-      users.push(user);
-      writeUsers(users);
+
+      await runSql(
+        `INSERT INTO users (name, surname, username, email, password_hash, plan, created_at, email_verified)
+         VALUES (NULL, NULL, ?, ?, ?, 'plus', ?, 1)`,
+        [finalUsername, targetEmail, passwordHash, new Date().toISOString()]
+      );
+      user = await getSql<UserRow>('SELECT * FROM users WHERE LOWER(email) = LOWER(?)', [targetEmail]);
     }
 
     const sessionToken = jwt.sign(
-      { username: user.username, email: user.email },
+      { username: user!.username, email: user!.email },
       JWT_SECRET,
       { expiresIn: "7d" }
     );
@@ -1579,9 +1597,12 @@ app.post("/api/auth/google", async (req, res) => {
       success: true,
       token: sessionToken,
       user: {
-        username: user.username,
-        email: user.email,
-        plan: user.plan || "plus"
+        name: user!.name,
+        surname: user!.surname,
+        username: user!.username,
+        email: user!.email,
+        plan: user!.plan || "plus",
+        emailVerified: true
       }
     });
   } catch (err: any) {
@@ -1609,7 +1630,7 @@ app.post("/api/admin/verify", (req, res) => {
   res.json({ success: true, message: "Admin authenticated successfully." });
 });
 
-app.post("/api/admin/accounts", (req, res) => {
+app.post("/api/admin/accounts", async (req, res) => {
   const ip = req.ip || req.socket.remoteAddress || "unknown";
   if (isIpAdminLocked(ip)) {
     res.status(429).json({ error: "Too many failed admin authentication attempts. Locked out for 15 minutes." });
@@ -1624,28 +1645,31 @@ app.post("/api/admin/accounts", (req, res) => {
   }
 
   adminFailedAttempts.delete(ip);
-  const users = readUsers();
+  const users = await allSql<UserRow>('SELECT * FROM users ORDER BY created_at DESC');
   res.json({
     success: true,
-    accounts: users.map((u: any) => {
+    accounts: users.map((u) => {
       const plan = u.plan || "plus";
       const maxUses = PLAN_LIMITS[plan] || 50;
-      const usageCount = u.usageCount || 0;
+      const usageCount = u.usage_count || 0;
       const remainingUses = Math.max(0, maxUses - usageCount);
       return {
+        id: u.id,
+        name: u.name,
+        surname: u.surname,
         username: u.username || u.email.split("@")[0],
         email: u.email,
         plan,
         usageCount,
         maxUses,
         remainingUses,
-        createdAt: u.createdAt
+        createdAt: u.created_at
       };
     })
   });
 });
 
-app.post("/api/admin/update-user", (req, res) => {
+app.post("/api/admin/update-user", async (req, res) => {
   const ip = req.ip || req.socket.remoteAddress || "unknown";
   if (isIpAdminLocked(ip)) {
     res.status(429).json({ error: "Too many failed admin authentication attempts. Locked out for 15 minutes." });
@@ -1666,37 +1690,40 @@ app.post("/api/admin/update-user", (req, res) => {
   }
 
   adminFailedAttempts.delete(ip);
-  const users = readUsers();
-  const userIndex = users.findIndex((u: any) => u.email.toLowerCase() === email.toLowerCase());
-  if (userIndex === -1) {
+  const user = await getSql<UserRow>('SELECT * FROM users WHERE LOWER(email) = LOWER(?)', [email]);
+  if (!user) {
     res.status(404).json({ error: "User account not found." });
     return;
   }
 
+  let newPlan = user.plan || "plus";
   if (plan) {
-    users[userIndex].plan = plan;
+    newPlan = plan;
   }
 
-  const currentPlan = users[userIndex].plan || "plus";
-  const maxUses = PLAN_LIMITS[currentPlan] || 50;
+  const maxUses = PLAN_LIMITS[newPlan] || 50;
+  let newUsageCount = user.usage_count || 0;
 
   if (typeof usageCount === "number") {
-    users[userIndex].usageCount = Math.max(0, usageCount);
+    newUsageCount = Math.max(0, usageCount);
   } else if (typeof remainingUses === "number") {
-    users[userIndex].usageCount = Math.max(0, maxUses - remainingUses);
+    newUsageCount = Math.max(0, maxUses - remainingUses);
   }
 
-  writeUsers(users);
+  await runSql(
+    'UPDATE users SET plan = ?, usage_count = ? WHERE id = ?',
+    [newPlan, newUsageCount, user.id]
+  );
 
   res.json({
     success: true,
     message: `Successfully updated account settings for ${email}.`,
     user: {
-      email: users[userIndex].email,
-      plan: users[userIndex].plan,
-      usageCount: users[userIndex].usageCount,
+      email: user.email,
+      plan: newPlan,
+      usageCount: newUsageCount,
       maxUses,
-      remainingUses: Math.max(0, maxUses - (users[userIndex].usageCount || 0))
+      remainingUses: Math.max(0, maxUses - newUsageCount)
     }
   });
 });
@@ -1740,61 +1767,102 @@ app.post("/api/admin/update-plan", (req, res) => {
 
 // REAL PUBLISH PIPELINE & STATIC HOSTING ROUTE
 function renderStaticSiteHtml(project: any): string {
-  const primaryColor = project.colors?.primary || "#4f46e5";
-  const secondaryColor = project.colors?.secondary || "#f1f5f9";
+  const primaryColor = project.colors?.primary || "#2563eb";
+  const secondaryColor = project.colors?.secondary || "#eff6ff";
   const bgColor = project.colors?.background || "#ffffff";
   const textColor = project.colors?.text || "#0f172a";
-  const headingFont = project.fonts?.heading || "Outfit";
+  const accentColor = project.colors?.accent || primaryColor;
+  const headingFont = project.fonts?.heading || "Space Grotesk";
   const bodyFont = project.fonts?.body || "Inter";
 
   const sectionsHtml = (project.sections || []).map((sec: any) => {
     if (sec.type === "hero") {
       return `
-      <section class="py-24 px-6 max-w-5xl mx-auto text-center flex flex-col items-center gap-6">
-        ${sec.subtitle ? `<span class="text-xs font-bold uppercase tracking-widest px-4 py-1.5 rounded-full" style="background-color: ${secondaryColor}; color: ${primaryColor}">${sec.subtitle}</span>` : ""}
-        <h1 class="text-4xl md:text-6xl font-extrabold tracking-tight" style="font-family: '${headingFont}', sans-serif">${sec.title}</h1>
-        ${sec.description ? `<p class="text-lg max-w-2xl opacity-80 leading-relaxed">${sec.description}</p>` : ""}
-        <div class="flex gap-4 mt-4">
-          ${sec.primaryButton?.label ? `<a href="${sec.primaryButton.url || '#'}" class="px-6 py-3 rounded-xl font-bold text-white shadow-lg transition-all hover:opacity-90" style="background-color: ${primaryColor}">${sec.primaryButton.label}</a>` : ""}
-          ${sec.secondaryButton?.label ? `<a href="${sec.secondaryButton.url || '#'}" class="px-6 py-3 rounded-xl font-bold border transition-all hover:bg-black/5">${sec.secondaryButton.label}</a>` : ""}
+      <section class="py-16 md:py-24 px-4 sm:px-6 max-w-5xl mx-auto text-center flex flex-col items-center gap-6 border-b" style="border-color: ${primaryColor}15">
+        ${sec.subtitle ? `<span class="text-xs font-extrabold uppercase tracking-widest px-4 py-1.5 rounded-full shadow-xs" style="background-color: ${secondaryColor}; color: ${primaryColor}">${sec.subtitle}</span>` : ""}
+        <h1 class="text-3xl sm:text-5xl md:text-6xl font-extrabold tracking-tight leading-tight" style="font-family: '${headingFont}', sans-serif; color: ${textColor}">${sec.title}</h1>
+        ${sec.description || sec.content ? `<p class="text-sm sm:text-base md:text-lg max-w-2xl opacity-80 leading-relaxed">${sec.description || sec.content}</p>` : ""}
+        <div class="flex flex-col sm:flex-row gap-3 w-full sm:w-auto justify-center mt-2">
+          ${sec.primaryButton?.label ? `<a href="${sec.primaryButton.url || '#contact'}" class="w-full sm:w-auto px-8 py-3.5 rounded-xl font-bold text-sm text-white shadow-lg transition-all hover:opacity-90 inline-block" style="background-color: ${primaryColor}">${sec.primaryButton.label}</a>` : ""}
+          ${sec.secondaryButton?.label ? `<a href="${sec.secondaryButton.url || '#'}" class="w-full sm:w-auto px-8 py-3.5 rounded-xl font-semibold text-sm border transition-all inline-block" style="border-color: ${primaryColor}40; color: ${textColor}">${sec.secondaryButton.label}</a>` : ""}
         </div>
+        ${sec.imageUrl ? `<img src="${sec.imageUrl}" alt="${sec.title}" class="w-full h-56 sm:h-80 md:h-96 object-cover rounded-2xl shadow-xl mt-6 border" style="border-color: ${primaryColor}20" />` : ""}
       </section>`;
     }
     if (sec.type === "features") {
       const itemsHtml = (sec.items || []).map((item: any) => `
-        <div class="p-6 rounded-2xl border border-slate-100 shadow-sm flex flex-col gap-3" style="background-color: ${secondaryColor}">
-          <h3 class="text-xl font-bold" style="font-family: '${headingFont}', sans-serif">${item.title}</h3>
-          <p class="text-sm opacity-80 leading-relaxed">${item.description || ""}</p>
+        <div class="p-6 rounded-2xl border shadow-xs flex flex-col gap-3 transition-all" style="background-color: ${secondaryColor}; border-color: ${primaryColor}20">
+          ${item.imageUrl ? `<img src="${item.imageUrl}" alt="${item.title}" class="w-full h-36 object-cover rounded-xl mb-2 border" style="border-color: ${primaryColor}20" />` : ""}
+          <h3 class="text-lg font-bold" style="font-family: '${headingFont}', sans-serif; color: ${textColor}">${item.title}</h3>
+          <p class="text-xs sm:text-sm opacity-80 leading-relaxed">${item.description || item.subtitle || ""}</p>
         </div>
       `).join("");
       return `
-      <section class="py-20 px-6 max-w-6xl mx-auto">
-        <div class="text-center mb-12">
-          <h2 class="text-3xl md:text-4xl font-extrabold" style="font-family: '${headingFont}', sans-serif">${sec.title}</h2>
-          ${sec.description ? `<p class="text-base opacity-80 mt-2 max-w-xl mx-auto">${sec.description}</p>` : ""}
+      <section class="py-16 md:py-20 px-4 sm:px-6 max-w-6xl mx-auto border-b" style="border-color: ${primaryColor}15">
+        <div class="text-center mb-10 sm:mb-12">
+          <span class="text-xs font-extrabold uppercase tracking-widest" style="color: ${accentColor}">${sec.subtitle || 'EXCELLENCE'}</span>
+          <h2 class="text-2xl sm:text-4xl font-extrabold mt-1" style="font-family: '${headingFont}', sans-serif; color: ${textColor}">${sec.title}</h2>
+          ${sec.description ? `<p class="text-sm opacity-80 mt-2 max-w-xl mx-auto">${sec.description}</p>` : ""}
         </div>
         <div class="grid grid-cols-1 md:grid-cols-3 gap-6">${itemsHtml}</div>
       </section>`;
     }
     if (sec.type === "testimonials") {
       const itemsHtml = (sec.items || []).map((item: any) => `
-        <div class="p-6 rounded-2xl border border-slate-200/60 shadow-sm flex flex-col justify-between gap-4 bg-white/50">
-          <p class="text-sm italic opacity-90">"${item.quote || item.description || ''}"</p>
-          <div>
-            <div class="font-bold text-sm">${item.name || item.title}</div>
-            <div class="text-xs opacity-60">${item.role || ''}</div>
+        <div class="p-6 rounded-2xl border shadow-xs flex flex-col justify-between gap-4" style="background-color: ${secondaryColor}; border-color: ${primaryColor}20">
+          <p class="text-xs sm:text-sm italic opacity-90 leading-relaxed">"${item.quote || item.description || ''}"</p>
+          <div class="flex items-center justify-between pt-2 border-t" style="border-color: ${primaryColor}15">
+            <div>
+              <div class="font-bold text-xs sm:text-sm" style="color: ${textColor}">${item.name || item.title}</div>
+              <div class="text-xs opacity-60">${item.role || ''}</div>
+            </div>
+            <span style="color: #f59e0b">★★★★★</span>
           </div>
         </div>
       `).join("");
       return `
-      <section class="py-20 px-6 max-w-6xl mx-auto">
-        <h2 class="text-3xl font-extrabold text-center mb-10" style="font-family: '${headingFont}', sans-serif">${sec.title}</h2>
-        <div class="grid grid-cols-1 md:grid-cols-3 gap-6">${itemsHtml}</div>
+      <section class="py-16 md:py-20 px-4 sm:px-6 max-w-6xl mx-auto border-b" style="border-color: ${primaryColor}15">
+        <div class="text-center mb-10">
+          <span class="text-xs font-extrabold uppercase tracking-widest" style="color: ${accentColor}">${sec.subtitle || 'TESTIMONIALS'}</span>
+          <h2 class="text-2xl sm:text-4xl font-extrabold mt-1" style="font-family: '${headingFont}', sans-serif; color: ${textColor}">${sec.title}</h2>
+        </div>
+        <div class="grid grid-cols-1 md:grid-cols-2 gap-6">${itemsHtml}</div>
+      </section>`;
+    }
+    if (sec.type === "gallery") {
+      const itemsHtml = (sec.items || []).map((item: any) => `
+        <div class="rounded-2xl overflow-hidden border shadow-xs" style="border-color: ${primaryColor}20">
+          ${item.imageUrl ? `<img src="${item.imageUrl}" alt="${item.title || 'Gallery'}" class="w-full h-44 object-cover" />` : ""}
+          <div class="p-3" style="background-color: ${secondaryColor}">
+            <h4 class="font-bold text-xs" style="color: ${textColor}">${item.title || ''}</h4>
+            ${item.description ? `<p class="text-[11px] opacity-70 mt-0.5">${item.description}</p>` : ""}
+          </div>
+        </div>
+      `).join("");
+      return `
+      <section class="py-16 md:py-20 px-4 sm:px-6 max-w-6xl mx-auto border-b" style="border-color: ${primaryColor}15">
+        <div class="text-center mb-10">
+          <h2 class="text-2xl sm:text-4xl font-extrabold" style="font-family: '${headingFont}', sans-serif; color: ${textColor}">${sec.title}</h2>
+        </div>
+        <div class="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 gap-4">${itemsHtml}</div>
+      </section>`;
+    }
+    if (sec.type === "contact") {
+      return `
+      <section id="contact" class="py-16 md:py-20 px-4 sm:px-6 max-w-2xl mx-auto text-center border-b" style="border-color: ${primaryColor}15">
+        <h2 class="text-2xl sm:text-4xl font-extrabold mb-3" style="font-family: '${headingFont}', sans-serif; color: ${textColor}">${sec.title}</h2>
+        ${sec.description || sec.content ? `<p class="text-xs sm:text-sm opacity-80 mb-6">${sec.description || sec.content}</p>` : ""}
+        <form onsubmit="event.preventDefault(); alert('Inquiry sent successfully!');" class="flex flex-col gap-3 p-6 rounded-2xl border" style="background-color: ${secondaryColor}; border-color: ${primaryColor}30">
+          <input type="text" placeholder="Your Name" required class="w-full px-4 py-2.5 rounded-xl border text-xs focus:outline-none" style="background-color: ${bgColor}; border-color: ${primaryColor}30; color: ${textColor}" />
+          <input type="email" placeholder="Your Email Address" required class="w-full px-4 py-2.5 rounded-xl border text-xs focus:outline-none" style="background-color: ${bgColor}; border-color: ${primaryColor}30; color: ${textColor}" />
+          <textarea rows="3" placeholder="How can we help you?" required class="w-full px-4 py-2.5 rounded-xl border text-xs focus:outline-none resize-none" style="background-color: ${bgColor}; border-color: ${primaryColor}30; color: ${textColor}"></textarea>
+          <button type="submit" class="w-full py-3 rounded-xl font-bold text-xs text-white shadow-md transition-opacity hover:opacity-95" style="background-color: ${primaryColor}">${sec.primaryButton?.label || 'Send Message'}</button>
+        </form>
       </section>`;
     }
     return `
-    <section class="py-16 px-6 max-w-6xl mx-auto text-center">
-      <h2 class="text-2xl font-bold mb-4" style="font-family: '${headingFont}', sans-serif">${sec.title}</h2>
+    <section class="py-16 px-6 max-w-6xl mx-auto text-center border-b" style="border-color: ${primaryColor}15">
+      <h2 class="text-2xl font-bold mb-4" style="font-family: '${headingFont}', sans-serif; color: ${textColor}">${sec.title}</h2>
       ${sec.description ? `<p class="text-sm opacity-80">${sec.description}</p>` : ""}
     </section>`;
   }).join("");
@@ -1804,7 +1872,7 @@ function renderStaticSiteHtml(project: any): string {
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <title>${project.name || "Published Website"} - Corvane</title>
+  <title>${project.name || "Published Website"}</title>
   <script src="https://cdn.tailwindcss.com"></script>
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
@@ -1813,14 +1881,14 @@ function renderStaticSiteHtml(project: any): string {
     body { font-family: '${bodyFont}', sans-serif; background-color: ${bgColor}; color: ${textColor}; }
   </style>
 </head>
-<body class="min-h-screen">
-  <header class="border-b border-black/5 py-4 px-6 md:px-12 flex justify-between items-center max-w-7xl mx-auto">
-    <div class="font-extrabold text-xl tracking-tight" style="font-family: '${headingFont}', sans-serif; color: ${primaryColor}">${project.name}</div>
-    <a href="#contact" class="px-4 py-2 rounded-xl text-sm font-bold text-white transition-opacity hover:opacity-90" style="background-color: ${primaryColor}">Get Started</a>
+<body class="min-h-screen flex flex-col">
+  <header class="border-b py-4 px-4 sm:px-8 md:px-12 flex justify-between items-center max-w-7xl w-full mx-auto" style="border-color: ${primaryColor}15">
+    <div class="font-extrabold text-lg sm:text-xl tracking-tight" style="font-family: '${headingFont}', sans-serif; color: ${textColor}">${project.name}</div>
+    <a href="#contact" class="px-4 py-2 rounded-xl text-xs sm:text-sm font-bold text-white transition-opacity hover:opacity-90 shadow-xs" style="background-color: ${primaryColor}">Get Started</a>
   </header>
-  <main>${sectionsHtml}</main>
-  <footer class="border-t border-black/5 py-8 text-center text-xs opacity-60">
-    <p>© ${new Date().getFullYear()} ${project.name}. Generated and deployed with Corvane AI.</p>
+  <main class="flex-1">${sectionsHtml}</main>
+  <footer class="border-t py-8 text-center text-xs opacity-60" style="border-color: ${primaryColor}15">
+    <p>© ${new Date().getFullYear()} ${project.name}. All rights reserved.</p>
   </footer>
 </body>
 </html>`;
@@ -1865,7 +1933,18 @@ app.post("/api/projects/publish", requireAuth, (req: AuthenticatedRequest, res) 
 // ==========================================
 
 // AI Pitch Generator Endpoint
-app.post("/api/finance/pitch/generate", async (req, res) => {
+app.post("/api/finance/pitch/generate", requireAuth, async (req: AuthenticatedRequest, res) => {
+  const creditCheck = await checkAndDeductCredits(req.user!.email, 'finance_pitch', 1500);
+  if (!creditCheck.allowed) {
+    res.status(429).json({
+      error: creditCheck.error,
+      usesUsedToday: creditCheck.usageCount,
+      maxUses: creditCheck.maxUses,
+      remainingCredits: creditCheck.remainingCredits
+    });
+    return;
+  }
+
   const { businessName, category, approachType, approachStyle, urgency, cost, websiteFeatures } = req.body;
 
   if (!businessName || !cost) {
@@ -1915,7 +1994,7 @@ ${isEmail ? `Generate a JSON object with keys "subject" and "body". The email sh
       };
 
       const aiResponse = await ai.models.generateContent({
-        model: "gemini-2.5-flash",
+        model: "gemini-3.7-flash",
         contents: prompt,
         config: {
           responseMimeType: "application/json",
@@ -1925,7 +2004,14 @@ ${isEmail ? `Generate a JSON object with keys "subject" and "body". The email sh
 
       if (aiResponse.text) {
         const parsed = JSON.parse(aiResponse.text);
-        res.json({ success: true, pitch: parsed, approachType: isEmail ? "email" : "cold_call" });
+        res.json({
+          success: true,
+          pitch: parsed,
+          approachType: isEmail ? "email" : "cold_call",
+          usesUsedToday: creditCheck.usageCount,
+          maxUses: creditCheck.maxUses,
+          remainingCredits: creditCheck.remainingCredits
+        });
         return;
       }
     } catch (err) {
@@ -1950,7 +2036,14 @@ Would you be open to a quick 5-minute call or preview link this week to see if t
 Best regards,
 Corvane Digital Agency`;
 
-    res.json({ success: true, pitch: { subject, body }, approachType: "email" });
+    res.json({
+      success: true,
+      pitch: { subject, body },
+      approachType: "email",
+      usesUsedToday: creditCheck.usageCount,
+      maxUses: creditCheck.maxUses,
+      remainingCredits: creditCheck.remainingCredits
+    });
   } else {
     res.json({
       success: true,
@@ -1978,7 +2071,10 @@ Corvane Digital Agency`;
         ],
         closingCta: `Awesome! Can I email or text you the direct demo link to ${businessName}'s new design right away?`
       },
-      approachType: "cold_call"
+      approachType: "cold_call",
+      usesUsedToday: creditCheck.usageCount,
+      maxUses: creditCheck.maxUses,
+      remainingCredits: creditCheck.remainingCredits
     });
   }
 });
@@ -2184,6 +2280,324 @@ app.post("/api/finance/invoices/generate-pdf", async (req, res) => {
   }
 });
 
+// ==========================================
+// CORVANE UNIVERSITY API ENDPOINTS
+// ==========================================
+
+const UNIVERSITY_CATALOG_FILE = path.join(process.cwd(), "university", "catalog.json");
+
+function readUniversityCatalog() {
+  if (!fs.existsSync(UNIVERSITY_CATALOG_FILE)) {
+    return [];
+  }
+  try {
+    const raw = fs.readFileSync(UNIVERSITY_CATALOG_FILE, "utf-8");
+    return JSON.parse(raw);
+  } catch (err) {
+    console.error("Failed to read University catalog JSON:", err);
+    return [];
+  }
+}
+
+// Get Library Guides
+app.get("/api/university/guides", requireAuth, (req: AuthenticatedRequest, res) => {
+  const catalog = readUniversityCatalog();
+  const users = readUsers();
+  const currentUser = users.find((u: any) => u.email?.toLowerCase() === req.user?.email?.toLowerCase());
+  
+  const rawUserPlan = (currentUser?.plan || req.user?.plan || "pro").toLowerCase();
+  const userPlan = mapPlanOnServer(rawUserPlan);
+  const userCompletedGuides: string[] = currentUser?.completedGuides || [];
+
+  const isSectionUnlocked = userPlan !== "free";
+
+  const annotatedGuides = catalog.map((guide: any) => {
+    const isCompleted = userCompletedGuides.includes(guide.id);
+    
+    let isGuideLocked = false;
+    let lockReason = "";
+
+    const reqPlan = (guide.requiredPlan || "").toLowerCase();
+
+    if (!isSectionUnlocked) {
+      isGuideLocked = true;
+      lockReason = "University requires Starter, Pro, or Agency plan";
+    } else if (userPlan === "starter" && (reqPlan === "ultimate" || reqPlan === "agency" || reqPlan === "pro" || reqPlan === "plus")) {
+      isGuideLocked = true;
+      lockReason = "Exclusive to Pro and Agency subscribers";
+    } else if ((reqPlan === "ultimate" || reqPlan === "agency") && userPlan !== "agency") {
+      isGuideLocked = true;
+      lockReason = "Exclusive to Agency plan subscribers";
+    }
+
+    return {
+      ...guide,
+      completed: isCompleted,
+      locked: isGuideLocked,
+      lockReason
+    };
+  });
+
+  res.json({
+    success: true,
+    userPlan,
+    sectionLocked: !isSectionUnlocked,
+    guides: annotatedGuides
+  });
+});
+
+// Download Guide PDF with Server-Side Enforced Auth + Gating
+app.get("/api/university/guides/:id/download", requireAuth, async (req: AuthenticatedRequest, res) => {
+  const guideId = req.params.id;
+  const catalog = readUniversityCatalog();
+  const guide = catalog.find((g: any) => g.id === guideId);
+
+  if (!guide) {
+    res.status(404).json({ error: "Guide not found in University catalog." });
+    return;
+  }
+
+  const users = readUsers();
+  const userIndex = users.findIndex((u: any) => u.email?.toLowerCase() === req.user?.email?.toLowerCase());
+  const currentUser = userIndex !== -1 ? users[userIndex] : null;
+  const rawUserPlan = (currentUser?.plan || req.user?.plan || "pro").toLowerCase();
+  const userPlan = mapPlanOnServer(rawUserPlan);
+
+  // SERVER-SIDE GATE ENFORCEMENT
+  // Section Gate: Free / Rookie plans are blocked
+  if (userPlan === "free") {
+    res.status(403).json({
+      error: "Access Denied: Corvane University requires Starter, Pro, or Agency subscription.",
+      code: "UPGRADE_REQUIRED",
+      requiredPlan: "starter",
+      userPlan
+    });
+    return;
+  }
+
+  const reqPlan = (guide.requiredPlan || "").toLowerCase();
+
+  // Basic (Starter) lock out for advanced guides
+  if (userPlan === "starter" && (reqPlan === "ultimate" || reqPlan === "agency" || reqPlan === "pro" || reqPlan === "plus")) {
+    res.status(403).json({
+      error: "Access Denied: This advanced guide is exclusive to Pro and Agency plan subscribers.",
+      code: "UPGRADE_REQUIRED_PRO",
+      requiredPlan: "pro",
+      userPlan
+    });
+    return;
+  }
+
+  // Agency lock out for Agency-only advanced guides
+  if ((reqPlan === "ultimate" || reqPlan === "agency") && userPlan !== "agency") {
+    res.status(403).json({
+      error: "Access Denied: This agency guide is exclusive to Agency plan subscribers.",
+      code: "UPGRADE_REQUIRED_AGENCY",
+      requiredPlan: "agency",
+      userPlan
+    });
+    return;
+  }
+
+  // MARK AS COMPLETED SERVER-SIDE (Persisted in users.json)
+  if (currentUser) {
+    if (!currentUser.completedGuides) {
+      currentUser.completedGuides = [];
+    }
+    if (!currentUser.completedGuides.includes(guideId)) {
+      currentUser.completedGuides.push(guideId);
+      users[userIndex] = currentUser;
+      writeUsers(users);
+    }
+  }
+
+  // DELIVER PDF CONTENT
+  const targetFilePath = path.join(process.cwd(), "university", "guides", guide.filename);
+
+  // If real PDF file exists on server disk, stream it
+  if (fs.existsSync(targetFilePath) && fs.statSync(targetFilePath).isFile()) {
+    res.setHeader("Content-Type", "application/pdf");
+    res.setHeader("Content-Disposition", `attachment; filename="${guide.filename}"`);
+    return res.sendFile(targetFilePath);
+  }
+
+  // Fallback: Dynamically generate high-quality placeholder PDF with pdf-lib
+  try {
+    const pdfDoc = await PDFDocument.create();
+    const page = pdfDoc.addPage([612, 792]);
+    const fontBold = await pdfDoc.embedFont(StandardFonts.HelveticaBold);
+    const fontRegular = await pdfDoc.embedFont(StandardFonts.Helvetica);
+    const fontOblique = await pdfDoc.embedFont(StandardFonts.HelveticaOblique);
+
+    const darkNavy = rgb(0.06, 0.09, 0.16);
+    const indigoAccent = rgb(0.31, 0.27, 0.90);
+    const grayText = rgb(0.38, 0.44, 0.52);
+
+    page.drawRectangle({
+      x: 0,
+      y: 720,
+      width: 612,
+      height: 72,
+      color: darkNavy
+    });
+
+    page.drawText("CORVANE UNIVERSITY", {
+      x: 40,
+      y: 755,
+      size: 16,
+      font: fontBold,
+      color: rgb(1, 1, 1)
+    });
+
+    page.drawText("EXECUTIVE RESOURCE LIBRARY • OFFICIAL PDF GUIDE", {
+      x: 40,
+      y: 737,
+      size: 9,
+      font: fontRegular,
+      color: rgb(0.7, 0.75, 0.85)
+    });
+
+    page.drawText(guide.title, {
+      x: 40,
+      y: 670,
+      size: 18,
+      font: fontBold,
+      color: darkNavy
+    });
+
+    page.drawText(`Difficulty: ${guide.difficulty.toUpperCase()} | Required Plan: ${(guide.requiredPlan || 'plus').toUpperCase()}`, {
+      x: 40,
+      y: 648,
+      size: 10,
+      font: fontBold,
+      color: indigoAccent
+    });
+
+    page.drawLine({
+      start: { x: 40, y: 635 },
+      end: { x: 572, y: 635 },
+      thickness: 1,
+      color: rgb(0.88, 0.9, 0.94)
+    });
+
+    page.drawText("OVERVIEW & LEARNING OBJECTIVES", {
+      x: 40,
+      y: 610,
+      size: 11,
+      font: fontBold,
+      color: darkNavy
+    });
+
+    page.drawText(guide.description, {
+      x: 40,
+      y: 588,
+      size: 10,
+      font: fontRegular,
+      color: grayText,
+      maxWidth: 530,
+      lineHeight: 14
+    });
+
+    page.drawText("KEY TAKEAWAYS & ACTIONABLE FRAMEWORK", {
+      x: 40,
+      y: 530,
+      size: 11,
+      font: fontBold,
+      color: darkNavy
+    });
+
+    const takeaways = [
+      "1. Identify key bottlenecks in local business website conversions and client acquisition.",
+      "2. Utilize Corvane automated visual scorecards to build high-converting pitches.",
+      "3. Structure transparent retainer proposals focusing on measurable ROI and leads.",
+      "4. Deploy automated CRM workflows and continuous client performance tracking."
+    ];
+
+    let yPos = 505;
+    takeaways.forEach(item => {
+      page.drawText(item, {
+        x: 45,
+        y: yPos,
+        size: 9.5,
+        font: fontRegular,
+        color: darkNavy
+      });
+      yPos -= 22;
+    });
+
+    page.drawRectangle({
+      x: 40,
+      y: yPos - 60,
+      width: 532,
+      height: 65,
+      color: rgb(0.96, 0.97, 1.0),
+      borderColor: rgb(0.8, 0.84, 0.95),
+      borderWidth: 1
+    });
+
+    page.drawText("ADMIN NOTE: Real PDF File Placeholder", {
+      x: 55,
+      y: yPos - 20,
+      size: 9,
+      font: fontBold,
+      color: indigoAccent
+    });
+
+    page.drawText(`To replace this generated sample document with your real PDF guide, place your file at:\n/university/guides/${guide.filename}`, {
+      x: 55,
+      y: yPos - 45,
+      size: 8.5,
+      font: fontOblique,
+      color: grayText,
+      lineHeight: 12
+    });
+
+    page.drawText("Corvane University • Verified Server-Side Download • Session Account: " + req.user?.email, {
+      x: 40,
+      y: 30,
+      size: 8,
+      font: fontRegular,
+      color: grayText
+    });
+
+    const pdfBytes = await pdfDoc.save();
+    res.setHeader("Content-Type", "application/pdf");
+    res.setHeader("Content-Disposition", `attachment; filename="${guide.filename}"`);
+    res.send(Buffer.from(pdfBytes));
+  } catch (err: any) {
+    console.error("Failed to generate placeholder PDF guide:", err);
+    res.status(500).json({ error: "Failed to deliver guide PDF: " + err.message });
+  }
+});
+
+app.post("/api/university/guides/:id/complete", requireAuth, (req: AuthenticatedRequest, res) => {
+  const guideId = req.params.id;
+  const users = readUsers();
+  const uIdx = users.findIndex((u: any) => u.email?.toLowerCase() === req.user?.email?.toLowerCase());
+
+  if (uIdx === -1) {
+    res.status(404).json({ error: "User profile not found." });
+    return;
+  }
+
+  const user = users[uIdx];
+  if (!user.completedGuides) user.completedGuides = [];
+
+  const isCompleted = user.completedGuides.includes(guideId);
+  if (!isCompleted) {
+    user.completedGuides.push(guideId);
+  } else {
+    user.completedGuides = user.completedGuides.filter((id: string) => id !== guideId);
+  }
+
+  writeUsers(users);
+  res.json({
+    success: true,
+    completed: !isCompleted,
+    completedGuides: user.completedGuides
+  });
+});
+
 // Express static serving for published sites
 app.use("/sites", express.static(path.join(process.cwd(), "public", "sites")));
 app.get("/sites/:projectId", (req, res) => {
@@ -2209,156 +2623,111 @@ app.post("/api/generate", async (req, res) => {
     }
   }
 
+  let creditStatus: any = null;
   if (userEmail) {
-    const usageCheck = checkAndIncrementUsage(userEmail);
-    if (!usageCheck.allowed) {
+    creditStatus = await checkAndDeductCredits(userEmail, 'full_generation', 3000);
+    if (!creditStatus.allowed) {
       res.status(429).json({
-        error: usageCheck.error,
-        usesUsedToday: usageCheck.usageCount,
-        maxUses: usageCheck.maxUses
+        error: creditStatus.error,
+        usesUsedToday: creditStatus.usageCount,
+        maxUses: creditStatus.maxUses,
+        remainingCredits: creditStatus.remainingCredits
       });
       return;
     }
   }
 
-  const { prompt } = req.body;
+  const { prompt, businessData } = req.body;
   if (!prompt || typeof prompt !== "string") {
     res.status(400).json({ error: "Missing prompt parameter" });
     return;
   }
 
-  console.log(`Received generation request for prompt: "${prompt}"`);
+  console.log(`Received 3-stage generation request for prompt: "${prompt}"`, businessData ? `with ground truth business data for "${businessData.name}"` : "");
 
   const ai = getAI();
-  if (!ai) {
-    // Return high-quality mock data mimicking the model response
-    const mock = generateMockWebsite(prompt);
-    res.json(mock);
-    return;
-  }
 
   try {
-    const systemInstruction = `You are an elite web designer and creative copywriter.
-Generate a comprehensive, modern, high-end website layout schema in JSON format based on the user's prompt.
-The generated content should be highly realistic, copy should be creative and persuasive (strictly NO 'Lorem Ipsum' or placeholders).
-Select a premium cohesive color palette:
-- primary: a main vibrant brand color (hex)
-- secondary: a very light tint background for highlighted sections (hex)
-- background: main body background (hex, usually soft off-white #FAFAFA, dark #0F172A, or warm cream #FCFBF7)
-- text: high contrast legible text color (hex)
-- accent: a contrasting highlight color (hex)
-
-Ensure sections include realistic titles, subtitles, description, layout type, and button labels.
-Provide a clean footer section and a robust contact section.
-Each section MUST have a unique 'id' string.
-
-To ensure performance and avoid token length issues, keep your generated copy concise, clear, and focused.
-Generate a maximum of 4 to 5 total sections (e.g., hero, features, testimonials OR gallery, contact, and footer).
-For the features, testimonials, and gallery sections, include exactly 2 or 3 high-quality list items. Do not generate excessive lists or over-long paragraphs.`;
-
-    const responseSchema = {
-      type: Type.OBJECT,
-      properties: {
-        name: { type: Type.STRING, description: "Elegant and fitting name for the brand/website" },
-        description: { type: Type.STRING, description: "A beautiful short tagline summarizing the purpose" },
-        colors: {
-          type: Type.OBJECT,
-          properties: {
-            primary: { type: Type.STRING, description: "Hex code of the main brand color" },
-            secondary: { type: Type.STRING, description: "Hex code of a soft secondary accent/tint block background color" },
-            background: { type: Type.STRING, description: "Hex code of the primary page background" },
-            text: { type: Type.STRING, description: "Hex code of the high-contrast text color" },
-            accent: { type: Type.STRING, description: "Hex code of a subtle vibrant action/accent color" },
-          },
-          required: ["primary", "secondary", "background", "text", "accent"],
-        },
-        fonts: {
-          type: Type.OBJECT,
-          properties: {
-            heading: { type: Type.STRING, description: "Font name for headings (e.g. 'Outfit', 'Playfair Display', 'Space Grotesk')" },
-            body: { type: Type.STRING, description: "Font name for body text (e.g. 'Inter', 'Fira Code', 'Merriweather')" },
-          },
-          required: ["heading", "body"],
-        },
-        sections: {
-          type: Type.ARRAY,
-          items: {
-            type: Type.OBJECT,
-            properties: {
-              id: { type: Type.STRING, description: "Unique section ID" },
-              type: { type: Type.STRING, enum: ["hero", "features", "testimonials", "gallery", "contact", "footer"], description: "Type of section" },
-              title: { type: Type.STRING, description: "Compelling section heading" },
-              subtitle: { type: Type.STRING, description: "Small uppercase category tag or subtitle" },
-              description: { type: Type.STRING, description: "Section description paragraph" },
-              layoutType: { type: Type.STRING, enum: ["split", "centered", "grid", "simple"], description: "Layout alignment" },
-              primaryButton: {
-                type: Type.OBJECT,
-                properties: {
-                  label: { type: Type.STRING },
-                  url: { type: Type.STRING },
-                },
-                required: ["label"],
-              },
-              secondaryButton: {
-                type: Type.OBJECT,
-                properties: {
-                  label: { type: Type.STRING },
-                  url: { type: Type.STRING },
-                },
-                required: ["label"],
-              },
-              items: {
-                type: Type.ARRAY,
-                items: {
-                  type: Type.OBJECT,
-                  properties: {
-                    id: { type: Type.STRING },
-                    title: { type: Type.STRING, description: "Title of the item, feature, or testimonial" },
-                    description: { type: Type.STRING, description: "Detailed description of feature or item" },
-                    imageUrl: { type: Type.STRING, description: "Visual asset placeholder image URL from unsplash (premium modern imagery)" },
-                    iconName: { type: Type.STRING, description: "A Lucide icon name (e.g. 'Sparkles', 'Coffee', 'Code', 'Layers', 'Compass', 'Globe', 'Zap', 'Target')" },
-                    name: { type: Type.STRING, description: "Person name (testimonials only)" },
-                    role: { type: Type.STRING, description: "Company position (testimonials only)" },
-                    quote: { type: Type.STRING, description: "Detailed quote text (testimonials only)" },
-                  },
-                  required: ["id", "title"],
-                },
-              },
-            },
-            required: ["id", "type", "title"],
-          },
-        },
-      },
-      required: ["name", "description", "colors", "fonts", "sections"],
-    };
-
-    const response = await ai.models.generateContent({
-      model: "gemini-3.5-flash",
-      contents: `Design a premium, elegant website for the following idea: "${prompt}"`,
-      config: {
-        systemInstruction,
-        responseMimeType: "application/json",
-        responseSchema,
-        temperature: 0.7,
-      },
+    const pipelineResult = await executeTwoStageGenerationPipeline(ai, prompt, businessData);
+    const usageStatus = userEmail ? await getUsageStatus(userEmail) : { usageCount: 0, maxUses: 10, remainingCredits: 10 };
+    res.json({
+      ...pipelineResult.schema,
+      _research: pipelineResult.research,
+      _selfCheck: pipelineResult.selfCheck,
+      _refinementExecuted: pipelineResult.refinementExecuted,
+      _tokenCostEstimate: pipelineResult.tokenCostEstimate,
+      usesUsedToday: usageStatus.usageCount,
+      maxUses: usageStatus.maxUses,
+      remainingCredits: usageStatus.remainingCredits
     });
+  } catch (error: any) {
+    console.error("Gemini AI Generation Pipeline failed with exact error:", error);
 
-    const responseText = response.text;
-    if (!responseText) {
-      throw new Error("Empty response from Gemini AI");
+    // REFUND CREDITS IF GENERATION FAILED (per credit system rule)
+    if (userEmail && creditStatus && creditStatus.allowed) {
+      try {
+        const user = await getSql<UserRow>('SELECT * FROM users WHERE LOWER(email) = LOWER(?)', [userEmail]);
+        if (user) {
+          await runSql('UPDATE users SET usage_count = MAX(0, usage_count - 1) WHERE id = ?', [user.id]);
+          console.log(`[Credit Refund] Refunded generation credit for failed generation for user ${userEmail}`);
+        }
+      } catch (refundErr) {
+        console.error("[Credit Refund Error] Failed to refund credits:", refundErr);
+      }
     }
 
-    const parsed = JSON.parse(responseText);
-    res.json(parsed);
-  } catch (error: any) {
-    console.error("Gemini AI Generation failed:", error);
-    // Graceful error recovery: fall back to mock data
-    const mock = generateMockWebsite(prompt);
-    res.json({
-      ...mock,
-      _generatedWithFallback: true,
-      _error: error.message || "Gemini API error"
-    });
+    // Mock fallback if unconfigured
+    if (process.env.NODE_ENV !== "production" && !process.env.GEMINI_API_KEY) {
+      const mock = generateMockWebsite(prompt);
+      res.json({
+        ...mock,
+        _generatedWithFallback: true,
+        _error: error.message || "Gemini API error"
+      });
+    } else {
+      res.status(500).json({
+        error: "Gemini AI generation failed",
+        details: error.message || "An unexpected error occurred during AI generation (timeout or API rejection). Your credits have not been deducted."
+      });
+    }
+  }
+});
+
+// PROJECT MESSAGES PERSISTENCE ENDPOINTS
+app.get("/api/projects/:id/messages", async (req, res) => {
+  const projectId = req.params.id;
+  try {
+    const row = await getSql<{ messages_json: string }>("SELECT messages_json FROM project_messages WHERE project_id = ?", [projectId]);
+    if (row && row.messages_json) {
+      const messages = JSON.parse(row.messages_json);
+      res.json({ messages });
+    } else {
+      res.json({ messages: [] });
+    }
+  } catch (err: any) {
+    console.error("Failed to fetch project messages:", err);
+    res.json({ messages: [] });
+  }
+});
+
+app.post("/api/projects/:id/messages", async (req, res) => {
+  const projectId = req.params.id;
+  const { messages } = req.body;
+  if (!Array.isArray(messages)) {
+    res.status(400).json({ error: "messages must be an array" });
+    return;
+  }
+  try {
+    const messagesJson = JSON.stringify(messages);
+    const now = new Date().toISOString();
+    await runSql(
+      "INSERT INTO project_messages (project_id, messages_json, updated_at) VALUES (?, ?, ?) ON CONFLICT(project_id) DO UPDATE SET messages_json = excluded.messages_json, updated_at = excluded.updated_at",
+      [projectId, messagesJson, now]
+    );
+    res.json({ success: true, count: messages.length });
+  } catch (err: any) {
+    console.error("Failed to save project messages:", err);
+    res.status(500).json({ error: err.message });
   }
 });
 

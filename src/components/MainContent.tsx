@@ -55,8 +55,9 @@ import { WebBuilder } from "./WebBuilder";
 import { LeadFinder, LeadItem } from "./LeadFinder";
 import { APIProvider, Map, AdvancedMarker, Pin } from "@vis.gl/react-google-maps";
 import { motion, AnimatePresence } from "motion/react";
-import SettingsPage from "./SettingsPage";
+import SettingsPage, { SettingsSubTab } from "./SettingsPage";
 import Finance from "./Finance";
+import University from "./University";
 import { 
   getCityCoordinates, 
   getMockAddresses, 
@@ -73,8 +74,8 @@ interface MainContentProps {
   projects: Project[];
   onDeleteProject: (id: string) => void;
   onAddProject: (newProj: Project) => void;
-  plan: 'rookie' | 'core' | 'plus' | 'ultimate';
-  setPlan: (p: 'rookie' | 'core' | 'plus' | 'ultimate') => void;
+  plan: 'free' | 'starter' | 'pro' | 'agency';
+  setPlan: (p: 'free' | 'starter' | 'pro' | 'agency') => void;
   usesUsedToday: number;
   maxUses: number;
   incrementUses: (amount?: number) => boolean;
@@ -86,6 +87,9 @@ interface MainContentProps {
   clearInitialPrompt?: () => void;
   receivingMethod: { type: 'bank' | 'paypal'; details: string };
   setReceivingMethod: (m: { type: 'bank' | 'paypal'; details: string }) => void;
+  settingsSubTab?: SettingsSubTab;
+  onSettingsSubTabChange?: (tab: SettingsSubTab) => void;
+  userEmail?: string;
 }
 
 interface Lead {
@@ -121,7 +125,10 @@ export default function MainContent({
   initialPrompt,
   clearInitialPrompt,
   receivingMethod,
-  setReceivingMethod
+  setReceivingMethod,
+  settingsSubTab,
+  onSettingsSubTabChange,
+  userEmail = "alex@corvane.co"
 }: MainContentProps) {
   const [prompt, setPrompt] = useState("");
 
@@ -403,7 +410,7 @@ export default function MainContent({
         });
 
         // Slice results based on subscription tier limits
-        const resultsLimit = plan === 'rookie' ? 3 : plan === 'core' ? 5 : plan === 'plus' ? 10 : 20;
+        const resultsLimit = plan === 'free' ? 3 : plan === 'starter' ? 5 : plan === 'pro' ? 10 : 20;
         setScannedLeads(filtered.slice(0, resultsLimit));
         setIsScanningLeads(false);
       }, 1500);
@@ -480,8 +487,8 @@ export default function MainContent({
   // Create real-time Invoice
   const handleCreateInvoice = (e: React.FormEvent) => {
     e.preventDefault();
-    if (plan === 'rookie') {
-      showToast("Invoicing features require a Core or higher subscription plan. Upgrade in Settings!");
+    if (plan === 'free' || plan === 'starter') {
+      showToast("Invoicing features require a Pro Plan or higher subscription plan. Upgrade in Settings!");
       return;
     }
     if (!invoiceClient || !invoiceAmount) return;
@@ -508,8 +515,8 @@ export default function MainContent({
   // Generate Outreach Pitch Email (Finance tab)
   const handleGenerateFinanceEmail = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (plan === 'rookie') {
-      showToast("AI Outreach Email generator is locked on Rookie free plan. Upgrade in Settings!");
+    if (plan === 'free') {
+      showToast("AI Outreach Email generator is locked on Free Tier plan. Upgrade in Settings!");
       return;
     }
     if (!clientEmail || !businessType) return;
@@ -520,8 +527,8 @@ export default function MainContent({
     setIsGeneratingInvoiceEmail(true);
     setFinanceEmailDraft(null);
 
-    // Locked approach for Core plan
-    const finalApproach = plan === 'core' ? "Standard Professional Pitch" : approachType;
+    // Locked approach for Starter plan
+    const finalApproach = plan === 'starter' ? "Standard Professional Pitch" : approachType;
 
     try {
       const response = await fetch("/api/invoice-email", {
@@ -694,7 +701,7 @@ export default function MainContent({
     : projects;
 
   return (
-    <main className="flex-1 bg-gradient-to-b from-white via-[#F8FAFC] to-[#F1F5F9] min-h-screen p-4 md:p-6 lg:p-8 overflow-y-auto select-none font-sans relative">
+    <main className="flex-1 bg-gradient-to-b from-white via-[#F8FAFC] to-[#F1F5F9] min-h-screen px-4 py-6 md:p-6 lg:p-8 overflow-y-auto overflow-x-hidden select-none font-sans relative">
       {/* Immersive Full-Screen AI Loading Screen with Interactive Co-Pilot Quiz */}
       {isGenerating && (
         <div className="fixed inset-0 z-[99999] bg-slate-950/95 backdrop-blur-2xl flex flex-col items-center justify-center text-center p-6 overflow-y-auto">
@@ -1714,24 +1721,24 @@ export default function MainContent({
               <div className="bg-white border border-slate-100 rounded-3xl p-6 shadow-sm relative overflow-hidden">
                 
                 {/* Visual Lock Overlay for Rookie Plan */}
-                {plan === 'rookie' && (
+                {plan === 'free' && (
                   <div className="absolute inset-0 bg-white/95 backdrop-blur-sm z-30 p-6 flex flex-col items-center justify-center text-center">
                     <div className="w-12 h-12 rounded-2xl bg-indigo-50 flex items-center justify-center mb-4">
                       <Lock className="w-6 h-6 text-indigo-600" />
                     </div>
                     <span className="text-sm font-bold text-slate-800">Outreach Email Generator Locked</span>
                     <p className="text-xs text-slate-400 max-w-xs mt-1.5 mb-6 leading-relaxed">
-                      Rookie Free plans are locked out of invoicing and customized sales email creation tools. Upgrade to Core or Plus in Settings!
+                      Free Tier plans are locked out of invoicing and customized sales email creation tools. Upgrade to Starter or Pro Plan in Settings!
                     </p>
                     <button
                       onClick={() => {
-                        setPlan('plus');
+                        setPlan('pro');
                         setSettingsPanel('plans');
                         onSelectProject(null as any); // just a hack to clear builder
                       }}
                       className="bg-indigo-600 hover:bg-indigo-500 text-white font-semibold text-xs px-5 py-2.5 rounded-xl shadow-md cursor-pointer"
                     >
-                      Unlock with Plus Plan
+                      Unlock with Pro Plan
                     </button>
                   </div>
                 )}
@@ -1773,7 +1780,7 @@ export default function MainContent({
                     <div className="flex justify-between items-center mb-1">
                       <label className="text-[10px] font-bold text-slate-400 uppercase tracking-wide block">Outreach Style</label>
                       
-                      {plan === 'core' && (
+                      {plan === 'starter' && (
                         <span className="text-[9px] font-bold text-slate-400 uppercase flex items-center gap-1">
                           <Lock className="w-2.5 h-2.5 text-slate-400" />
                           Locked
@@ -1782,12 +1789,12 @@ export default function MainContent({
                     </div>
 
                     <select 
-                      disabled={plan === 'core'}
+                      disabled={plan === 'starter'}
                       value={approachType}
                       onChange={(e) => setApproachType(e.target.value)}
                       className="w-full bg-slate-50 border border-slate-100 rounded-xl px-3 py-2 text-xs text-slate-600 focus:outline-none disabled:bg-slate-100 disabled:text-slate-400 font-semibold"
                     >
-                      {plan === 'core' ? (
+                      {plan === 'starter' ? (
                         <option>Standard Professional Outreach</option>
                       ) : (
                         <>
@@ -1799,9 +1806,9 @@ export default function MainContent({
                       )}
                     </select>
 
-                    {plan === 'core' && (
+                    {plan === 'starter' && (
                       <span className="text-[9px] text-slate-400 font-medium block mt-1.5 leading-tight">
-                        💡 Core Plan is locked to "Standard Professional". Upgrade to **Plus** to pick other customized templates!
+                        💡 Starter Plan is locked to "Standard Professional". Upgrade to **Pro Plan** to pick other customized templates!
                       </span>
                     )}
                   </div>
@@ -1849,14 +1856,14 @@ export default function MainContent({
 
               {/* Quick Bill Creator */}
               <div className="bg-white border border-slate-100 rounded-3xl p-6 shadow-sm relative overflow-hidden">
-                {plan === 'rookie' && (
+                {(plan === 'free' || plan === 'starter') && (
                   <div className="absolute inset-0 bg-white/95 backdrop-blur-sm z-30 p-6 flex flex-col items-center justify-center text-center">
                     <div className="w-12 h-12 rounded-2xl bg-indigo-50 flex items-center justify-center mb-4">
                       <Lock className="w-6 h-6 text-indigo-600" />
                     </div>
                     <span className="text-sm font-bold text-slate-800">Quick Invoice Creator Locked</span>
                     <p className="text-xs text-slate-400 max-w-xs mt-1.5 mb-6 leading-relaxed">
-                      Upgrade to Core or Plus plan to generate and save interactive invoice billing ledgers!
+                      Upgrade to Pro Plan or Agency to generate and save interactive invoice billing ledgers!
                     </p>
                   </div>
                 )}
@@ -1894,168 +1901,29 @@ export default function MainContent({
 
       {/* VIEW: ACADEMY / UNIVERSITY */}
       {activeTab === 'university' && (
-        <div className="max-w-4xl mx-auto flex flex-col gap-6">
-          <div className="bg-white border border-slate-100 rounded-3xl p-6 md:p-8 shadow-sm">
-            <h1 className="font-display font-extrabold text-2xl text-slate-800 mb-1 flex items-center gap-2">
-              <GraduationCap className="w-7 h-7 text-indigo-600" />
-              Creator Academy
-            </h1>
-            <p className="text-xs text-slate-400 font-semibold mb-6">
-              Learn how to locate, pitch, and sell custom landing pages to local small businesses using generative intelligence.
-            </p>
-
-            {/* Plan-based Academy check */}
-            {plan === 'rookie' ? (
-              <div className="border border-indigo-100/60 p-6 rounded-3xl bg-indigo-50/20 text-center flex flex-col items-center">
-                <Lock className="w-10 h-10 text-indigo-600 mb-3" />
-                <h3 className="font-bold text-sm text-slate-800">Plus Subscription Required</h3>
-                <p className="text-xs text-slate-400 max-w-sm mt-1 mb-5">
-                  The Creator Academy tutorials, guides, and cold calling templates are unlocked for Plus and Ultimate plan members. Upgrade in Settings!
-                </p>
-                <button
-                  onClick={() => {
-                    setPlan('plus');
-                    setSettingsPanel('plans');
-                    onSelectProject(null as any);
-                  }}
-                  className="bg-indigo-600 hover:bg-indigo-500 text-white font-semibold text-xs px-5 py-2.5 rounded-xl shadow-md cursor-pointer"
-                >
-                  Unlock Academy with Plus
-                </button>
-              </div>
-            ) : (
-              <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
-                <div className="border border-slate-100 p-5 rounded-2xl bg-slate-50/30 flex flex-col justify-between gap-4">
-                  <div>
-                    <div className="w-10 h-10 rounded-xl bg-violet-50 text-violet-600 flex items-center justify-center mb-4">
-                      <GraduationCap className="w-5 h-5" />
-                    </div>
-                    <div className="flex items-center gap-2 mb-1">
-                      <h3 className="font-bold text-sm text-slate-800">Agency Cold Pitching Secrets</h3>
-                      <span className="text-[9px] font-bold text-emerald-600 bg-emerald-50 px-2 py-0.5 rounded-full uppercase">Plus</span>
-                    </div>
-                    <p className="text-xs text-slate-400 font-semibold leading-relaxed">
-                      Learn how to turn cold business leads into warm visual sales pitches using customized local scan scores.
-                    </p>
-                  </div>
-                  <button 
-                    onClick={() => setActiveLesson({
-                      title: "Visual Outreach Masterclass",
-                      subtitle: "Chapter 1 • Cold Client Conversion",
-                      content: "In this masterclass, you will learn how to turn cold local business leads into paying clients by building tailored visual previews before sending your initial pitch message.",
-                      keyTakeaways: [
-                        "Scan local business websites and identify missing mobile responsiveness",
-                        "Generate a 30-second live Corvane preview link using AI templates",
-                        "Send a short personalized email highlighting 2 actionable fixes",
-                        "Include your Corvane live preview link to demonstrate instant value"
-                      ]
-                    })}
-                    className="text-xs text-indigo-600 font-bold flex items-center gap-1 hover:translate-x-0.5 transition-transform self-start cursor-pointer"
-                  >
-                    Read Guide <ArrowRight className="w-3.5 h-3.5" />
-                  </button>
-                </div>
-
-                <div className="border border-slate-100 p-5 rounded-2xl bg-slate-50/30 flex flex-col justify-between gap-4">
-                  <div>
-                    <div className="w-10 h-10 rounded-xl bg-indigo-50 text-indigo-600 flex items-center justify-center mb-4">
-                      <FileText className="w-5 h-5" />
-                    </div>
-                    <div className="flex items-center gap-2 mb-1">
-                      <h3 className="font-bold text-sm text-slate-800">Landing Page Copywriting</h3>
-                      <span className="text-[9px] font-bold text-emerald-600 bg-emerald-50 px-2 py-0.5 rounded-full uppercase">Plus</span>
-                    </div>
-                    <p className="text-xs text-slate-400 font-semibold leading-relaxed">
-                      Master writing clear, persuasive, outcome-focused headlines that convert readers into warm inquiries.
-                    </p>
-                  </div>
-                  <button 
-                    onClick={() => setActiveLesson({
-                      title: "The Art of High-Converting Copywriting",
-                      subtitle: "Chapter 2 • Messaging & Conversion",
-                      content: "Learn how to write outcome-driven landing page headlines that immediately capture visitor attention and drive high conversion rates.",
-                      keyTakeaways: [
-                        "Focus headlines on client business outcomes, not product features",
-                        "Use clear social proof badges above the fold",
-                        "Keep call-to-action buttons visible on every screen fold",
-                        "Eliminate jargon and speak directly to customer pain points"
-                      ]
-                    })}
-                    className="text-xs text-indigo-600 font-bold flex items-center gap-1 hover:translate-x-0.5 transition-transform self-start cursor-pointer"
-                  >
-                    Watch Video <ArrowRight className="w-3.5 h-3.5" />
-                  </button>
-                </div>
-
-                {/* Ultimate Exclusive Masterclass Guide */}
-                <div className="border border-slate-100 p-5 rounded-2xl bg-slate-50/30 flex flex-col justify-between gap-4 md:col-span-2 relative overflow-hidden">
-                  {plan !== 'ultimate' && (
-                    <div className="absolute inset-0 bg-slate-950/80 backdrop-blur-[2px] z-20 flex flex-col items-center justify-center text-center p-4">
-                      <Lock className="w-8 h-8 text-white mb-2" />
-                      <span className="text-xs font-bold text-white uppercase tracking-wider">Ultimate Tier Masterclass</span>
-                      <p className="text-[10px] text-slate-300 max-w-sm mt-1 mb-4">
-                        Unlock deep-dive agency scale tutorials and high-ticket sales script libraries on the Ultimate Plan.
-                      </p>
-                      <button
-                        onClick={() => {
-                          setPlan('ultimate');
-                          setSettingsPanel('plans');
-                          onSelectProject(null as any);
-                        }}
-                        className="bg-indigo-600 hover:bg-indigo-500 text-white font-semibold text-[10px] px-3.5 py-1.5 rounded-lg shadow-md cursor-pointer"
-                      >
-                        Activate Ultimate Plan
-                      </button>
-                    </div>
-                  )}
-
-                  <div className="relative">
-                    <div className="w-10 h-10 rounded-xl bg-amber-50 text-amber-600 flex items-center justify-center mb-4">
-                      <Sparkles className="w-5 h-5" />
-                    </div>
-                    <div className="flex items-center gap-2 mb-1">
-                      <h3 className="font-bold text-sm text-slate-800">Advanced Agency Scale-Up ($10K/mo)</h3>
-                      <span className="text-[9px] font-bold text-indigo-600 bg-indigo-50 px-2.5 py-0.5 rounded-full uppercase">Ultimate Exclusive</span>
-                    </div>
-                    <p className="text-xs text-slate-400 font-semibold leading-relaxed max-w-xl">
-                      Unlocks premium contract blueprints, sub-contracting playbooks, advanced local SEO audits, and custom retainer scripts used to close high-ticket service packages.
-                    </p>
-                  </div>
-                  <button 
-                    onClick={() => setActiveLesson({
-                      title: "High-Ticket Contract & Scaling Blueprint",
-                      subtitle: "Chapter 3 • $10K/Mo Agency Scaling",
-                      content: "Complete guide to positioning high-ticket recurring retainer agreements, delegating execution, and closing $2,500+ monthly client retainers.",
-                      keyTakeaways: [
-                        "Structure $2,500/mo website maintenance & SEO service packages",
-                        "Use standardized master service agreement contract templates",
-                        "Automate monthly client reports with automated metric tracking",
-                        "Build a scalable referral incentive loop with existing business clients"
-                      ]
-                    })}
-                    className="text-xs text-indigo-600 font-bold flex items-center gap-1 hover:translate-x-0.5 transition-transform self-start relative z-10 cursor-pointer"
-                  >
-                    Open Masterclass Guide <ArrowRight className="w-3.5 h-3.5" />
-                  </button>
-                </div>
-              </div>
-            )}
-          </div>
-        </div>
+        <University 
+          userPlan={plan}
+          onNavigateToSettings={(sec) => {
+            if (onTabChange) {
+              onTabChange('settings');
+            }
+          }}
+        />
       )}
 
       {/* VIEW: SETTINGS */}
       {activeTab === 'settings' && (
-        <div className="max-w-6xl mx-auto flex flex-col gap-6 font-sans">
+        <div className="w-full font-sans">
           <SettingsPage 
             plan={plan}
             setPlan={setPlan}
-            googleMapsKey={googleMapsKey}
-            setGoogleMapsKey={setGoogleMapsKey}
-            placesApiKey={placesApiKey}
-            setPlacesApiKey={setPlacesApiKey}
             receivingMethod={receivingMethod}
             setReceivingMethod={setReceivingMethod}
+            activeSubTab={settingsSubTab}
+            onSubTabChange={onSettingsSubTabChange}
+            userEmail={userEmail}
+            usesUsedToday={usesUsedToday}
+            maxUses={maxUses}
           />
         </div>
       )}
@@ -2506,33 +2374,34 @@ export default function MainContent({
             </div>
 
             {/* Content Area */}
-            <div className="flex-1 bg-slate-100 overflow-y-auto p-4 flex justify-center items-start relative">
+            <div className="flex-1 bg-slate-100 overflow-y-auto p-2 sm:p-4 flex justify-center items-start relative">
               {previewTab === 'visual' ? (
                 <div 
-                  className={`bg-white shadow-2xl transition-all duration-300 min-h-full border border-slate-200 overflow-hidden ${
+                  className={`shadow-2xl transition-all duration-300 min-h-full border overflow-hidden ${
                     previewViewport === 'desktop' ? 'w-full max-w-5xl rounded-2xl' :
                     previewViewport === 'tablet' ? 'w-[768px] rounded-2xl' :
-                    'w-[375px] rounded-3xl'
+                    'w-[360px] max-w-full rounded-3xl'
                   }`}
                   style={{
                     backgroundColor: previewProject.colors?.background || '#FFFFFF',
-                    color: previewProject.colors?.text || '#0F172A'
+                    color: previewProject.colors?.text || '#0F172A',
+                    borderColor: `${previewProject.colors?.primary || '#2563eb'}20`
                   }}
                 >
                   {/* Render Mock Preview Header */}
                   <div 
-                    className="px-6 py-4 flex items-center justify-between border-b"
-                    style={{ borderColor: `${previewProject.colors?.primary}20` }}
+                    className="px-4 sm:px-6 py-4 flex items-center justify-between border-b"
+                    style={{ borderColor: `${previewProject.colors?.primary || '#2563eb'}20` }}
                   >
-                    <div className="font-display font-extrabold text-lg" style={{ color: previewProject.colors?.primary }}>
+                    <div className="font-display font-extrabold text-base sm:text-lg" style={{ color: previewProject.colors?.text || '#0F172A' }}>
                       {previewProject.name}
                     </div>
                     <div className="flex items-center gap-3">
                       <span className="text-xs font-semibold opacity-75 hidden sm:inline">Features</span>
                       <span className="text-xs font-semibold opacity-75 hidden sm:inline">Reviews</span>
                       <button
-                        className="text-xs font-bold px-4 py-2 rounded-xl text-white shadow-sm"
-                        style={{ backgroundColor: previewProject.colors?.primary || '#4F46E5' }}
+                        className="text-xs font-bold px-3.5 py-1.5 rounded-xl text-white shadow-sm cursor-pointer"
+                        style={{ backgroundColor: previewProject.colors?.primary || '#2563eb' }}
                       >
                         {previewProject.sections?.[0]?.primaryButton?.label || 'Get Started'}
                       </button>
@@ -2545,54 +2414,57 @@ export default function MainContent({
                       {previewProject.sections.map((sec, idx) => (
                         <div 
                           key={sec.id || idx}
-                          className="p-8 md:p-12 border-b last:border-b-0 flex flex-col gap-6"
-                          style={{ borderColor: `${previewProject.colors?.primary}15` }}
+                          className="p-6 sm:p-8 md:p-12 border-b last:border-b-0 flex flex-col gap-6"
+                          style={{ borderColor: `${previewProject.colors?.primary || '#2563eb'}15` }}
                         >
                           {sec.type === 'hero' && (
-                            <div className="flex flex-col gap-4 text-center items-center py-6">
+                            <div className="flex flex-col gap-4 text-center items-center py-4 sm:py-6">
                               {sec.subtitle && (
                                 <span 
-                                  className="text-[10px] font-extrabold uppercase tracking-widest px-3 py-1 rounded-full"
+                                  className="text-[10px] font-extrabold uppercase tracking-widest px-3 py-1 rounded-full shadow-xs"
                                   style={{ 
-                                    backgroundColor: `${previewProject.colors?.primary}15`, 
-                                    color: previewProject.colors?.primary 
+                                    backgroundColor: previewProject.colors?.secondary || '#eff6ff', 
+                                    color: previewProject.colors?.primary || '#2563eb'
                                   }}
                                 >
                                   {sec.subtitle}
                                 </span>
                               )}
-                              <h1 className="font-display font-extrabold text-2xl md:text-4xl max-w-2xl leading-tight">
+                              <h1 className="font-display font-extrabold text-2xl sm:text-4xl max-w-2xl leading-tight" style={{ color: previewProject.colors?.text || '#0F172A' }}>
                                 {sec.title}
                               </h1>
-                              <p className="text-sm opacity-80 max-w-xl leading-relaxed">
-                                {sec.content}
+                              <p className="text-xs sm:text-sm opacity-80 max-w-xl leading-relaxed">
+                                {sec.content || sec.description}
                               </p>
-                              <div className="flex items-center gap-3 mt-2">
+                              <div className="flex flex-col sm:flex-row items-center gap-3 mt-2 w-full sm:w-auto justify-center">
                                 <button
-                                  className="px-6 py-3 rounded-2xl text-white font-extrabold text-xs shadow-md"
-                                  style={{ backgroundColor: previewProject.colors?.primary }}
+                                  className="w-full sm:w-auto px-6 py-3 rounded-2xl text-white font-extrabold text-xs shadow-md"
+                                  style={{ backgroundColor: previewProject.colors?.primary || '#2563eb' }}
                                 >
                                   {sec.primaryButton?.label || 'Get Started Now'}
                                 </button>
                                 {sec.secondaryButton && (
                                   <button
-                                    className="px-6 py-3 rounded-2xl font-bold text-xs border"
+                                    className="w-full sm:w-auto px-6 py-3 rounded-2xl font-bold text-xs border"
                                     style={{ 
-                                      borderColor: previewProject.colors?.primary,
-                                      color: previewProject.colors?.primary 
+                                      borderColor: `${previewProject.colors?.primary || '#2563eb'}40`,
+                                      color: previewProject.colors?.text || '#0F172A' 
                                     }}
                                   >
                                     {sec.secondaryButton.label}
                                   </button>
                                 )}
                               </div>
+                              {(sec as any).imageUrl && (
+                                <img src={(sec as any).imageUrl} alt={sec.title} className="w-full h-48 sm:h-64 object-cover rounded-2xl border shadow-md mt-4" style={{ borderColor: `${previewProject.colors?.primary || '#2563eb'}20` }} />
+                              )}
                             </div>
                           )}
 
                           {sec.type === 'features' && (
                             <div className="flex flex-col gap-6">
                               <div className="text-center">
-                                <h2 className="font-display font-extrabold text-xl md:text-2xl">{sec.title}</h2>
+                                <h2 className="font-display font-extrabold text-xl md:text-2xl" style={{ color: previewProject.colors?.text || '#0F172A' }}>{sec.title}</h2>
                                 {sec.subtitle && <p className="text-xs opacity-70 mt-1">{sec.subtitle}</p>}
                               </div>
                               <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
@@ -2601,11 +2473,14 @@ export default function MainContent({
                                     key={i} 
                                     className="p-5 rounded-2xl border"
                                     style={{ 
-                                      backgroundColor: `${previewProject.colors?.primary}05`,
-                                      borderColor: `${previewProject.colors?.primary}20`
+                                      backgroundColor: previewProject.colors?.secondary || '#eff6ff',
+                                      borderColor: `${previewProject.colors?.primary || '#2563eb'}20`
                                     }}
                                   >
-                                    <h4 className="font-bold text-sm mb-1">{item.title}</h4>
+                                    {(item as any).imageUrl && (
+                                      <img src={(item as any).imageUrl} alt={item.title} className="w-full h-28 object-cover rounded-xl mb-3 border" style={{ borderColor: `${previewProject.colors?.primary || '#2563eb'}20` }} />
+                                    )}
+                                    <h4 className="font-bold text-sm mb-1" style={{ color: previewProject.colors?.text || '#0F172A' }}>{item.title}</h4>
                                     <p className="text-xs opacity-75 leading-relaxed">{item.description || item.subtitle}</p>
                                   </div>
                                 ))}
@@ -2616,13 +2491,16 @@ export default function MainContent({
                           {sec.type === 'testimonials' && (
                             <div className="flex flex-col gap-6">
                               <div className="text-center">
-                                <h2 className="font-display font-extrabold text-xl md:text-2xl">{sec.title}</h2>
+                                <h2 className="font-display font-extrabold text-xl md:text-2xl" style={{ color: previewProject.colors?.text || '#0F172A' }}>{sec.title}</h2>
                               </div>
                               <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
                                 {sec.items?.map((item, i) => (
-                                  <div key={i} className="p-5 rounded-2xl bg-white/80 border shadow-sm flex flex-col justify-between gap-3">
+                                  <div key={i} className="p-5 rounded-2xl border shadow-xs flex flex-col justify-between gap-3" style={{ backgroundColor: previewProject.colors?.secondary || '#eff6ff', borderColor: `${previewProject.colors?.primary || '#2563eb'}20` }}>
                                     <p className="text-xs italic opacity-85">"{item.quote || item.description}"</p>
-                                    <div className="text-xs font-bold">{item.name || item.title}</div>
+                                    <div className="flex items-center justify-between pt-1 border-t" style={{ borderColor: `${previewProject.colors?.primary || '#2563eb'}15` }}>
+                                      <div className="text-xs font-bold" style={{ color: previewProject.colors?.text || '#0F172A' }}>{item.name || item.title}</div>
+                                      <span className="text-amber-500 text-xs">★★★★★</span>
+                                    </div>
                                   </div>
                                 ))}
                               </div>
@@ -2632,8 +2510,8 @@ export default function MainContent({
                           {sec.type === 'contact' && (
                             <div className="flex flex-col gap-6 max-w-xl mx-auto w-full">
                               <div className="text-center">
-                                <h2 className="font-display font-extrabold text-xl md:text-2xl">{sec.title}</h2>
-                                <p className="text-xs opacity-75 mt-1">{sec.content}</p>
+                                <h2 className="font-display font-extrabold text-xl md:text-2xl" style={{ color: previewProject.colors?.text || '#0F172A' }}>{sec.title}</h2>
+                                <p className="text-xs opacity-75 mt-1">{sec.content || sec.description}</p>
                               </div>
 
                               <form 
@@ -2642,7 +2520,11 @@ export default function MainContent({
                                   setContactSubmitted(true);
                                   setTimeout(() => setContactSubmitted(false), 3000);
                                 }}
-                                className="flex flex-col gap-3 p-5 rounded-2xl border bg-white/60"
+                                className="flex flex-col gap-3 p-5 rounded-2xl border"
+                                style={{ 
+                                  backgroundColor: previewProject.colors?.secondary || '#eff6ff', 
+                                  borderColor: `${previewProject.colors?.primary || '#2563eb'}30` 
+                                }}
                               >
                                 {contactSubmitted ? (
                                   <div className="p-4 bg-emerald-50 text-emerald-700 text-xs font-bold rounded-xl text-center flex items-center justify-center gap-2">
@@ -2655,24 +2537,27 @@ export default function MainContent({
                                       type="text" 
                                       placeholder="Your Name" 
                                       required
-                                      className="w-full px-3 py-2 text-xs border rounded-xl bg-white"
+                                      className="w-full px-3 py-2 text-xs border rounded-xl focus:outline-none"
+                                      style={{ backgroundColor: previewProject.colors?.background || '#FFFFFF', borderColor: `${previewProject.colors?.primary || '#2563eb'}30`, color: previewProject.colors?.text || '#0F172A' }}
                                     />
                                     <input 
                                       type="email" 
                                       placeholder="Your Email Address" 
                                       required
-                                      className="w-full px-3 py-2 text-xs border rounded-xl bg-white"
+                                      className="w-full px-3 py-2 text-xs border rounded-xl focus:outline-none"
+                                      style={{ backgroundColor: previewProject.colors?.background || '#FFFFFF', borderColor: `${previewProject.colors?.primary || '#2563eb'}30`, color: previewProject.colors?.text || '#0F172A' }}
                                     />
                                     <textarea 
                                       rows={3} 
                                       placeholder="How can we help you?" 
                                       required
-                                      className="w-full px-3 py-2 text-xs border rounded-xl bg-white resize-none"
+                                      className="w-full px-3 py-2 text-xs border rounded-xl focus:outline-none resize-none"
+                                      style={{ backgroundColor: previewProject.colors?.background || '#FFFFFF', borderColor: `${previewProject.colors?.primary || '#2563eb'}30`, color: previewProject.colors?.text || '#0F172A' }}
                                     />
                                     <button
                                       type="submit"
                                       className="w-full py-2.5 rounded-xl text-white text-xs font-extrabold cursor-pointer"
-                                      style={{ backgroundColor: previewProject.colors?.primary }}
+                                      style={{ backgroundColor: previewProject.colors?.primary || '#2563eb' }}
                                     >
                                       Send Inquiry Message
                                     </button>
@@ -2691,7 +2576,7 @@ export default function MainContent({
                   )}
 
                   {/* Footer */}
-                  <div className="p-6 text-center text-xs opacity-60 border-t">
+                  <div className="p-6 text-center text-xs opacity-60 border-t" style={{ borderColor: `${previewProject.colors?.primary || '#2563eb'}15` }}>
                     © {new Date().getFullYear()} {previewProject.name}. Powered by Corvane AI Studio.
                   </div>
                 </div>

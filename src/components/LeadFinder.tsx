@@ -66,11 +66,11 @@ export const LeadFinder: React.FC<LeadFinderProps> = ({
   const [moreAvailableCount, setMoreAvailableCount] = useState(0);
   const [isRealPlacesApi, setIsRealPlacesApi] = useState(false);
   const [apiNote, setApiNote] = useState<string | undefined>(undefined);
-  const [isLockedPlan, setIsLockedPlan] = useState(plan === 'free');
+  const [isLockedPlan, setIsLockedPlan] = useState(false);
 
   // Initial auto search if not yet searched
   useEffect(() => {
-    if (plan !== 'free' && leads.length === 0 && !isSearching) {
+    if (leads.length === 0 && !isSearching) {
       handleSearch();
     }
   }, []);
@@ -80,8 +80,13 @@ export const LeadFinder: React.FC<LeadFinderProps> = ({
     if (!businessType.trim() || !area.trim()) return;
 
     if (plan === 'free') {
-      setIsLockedPlan(true);
-      return;
+      const count = Number(localStorage.getItem('siteai_free_searches_count') || '0');
+      if (count >= 10) {
+        setSearchError('Daily/Monthly search limit of 10 searches reached on Free Tier. Upgrade in Settings!');
+        setIsLockedPlan(true);
+        return;
+      }
+      localStorage.setItem('siteai_free_searches_count', String(count + 1));
     }
 
     setIsSearching(true);
@@ -139,8 +144,8 @@ export const LeadFinder: React.FC<LeadFinderProps> = ({
     }
   };
 
-  // Locked View for Free Plan
-  if (plan === 'free' || isLockedPlan) {
+  // Locked View for Free Plan / Limit Reached
+  if (isLockedPlan) {
     return (
       <div className="w-full max-w-5xl mx-auto py-10 px-4 font-sans select-none">
         <div className="bg-white border border-slate-200 rounded-3xl p-8 md:p-12 shadow-xl text-center relative overflow-hidden">
@@ -153,32 +158,37 @@ export const LeadFinder: React.FC<LeadFinderProps> = ({
           </div>
 
           <span className="text-xs font-extrabold tracking-wider uppercase text-indigo-600 bg-indigo-50 border border-indigo-100 px-3 py-1 rounded-full">
-            Lead Finder Locked on Free Tier
+            Lead Search Limit Reached
           </span>
 
           <h2 className="text-3xl md:text-4xl font-extrabold text-slate-900 tracking-tight mt-4 mb-3">
-            Unlock High-Value Local Business Prospects
+            Upgrade to Continue Finding Clients
           </h2>
 
           <p className="text-slate-600 text-sm md:text-base max-w-xl mx-auto leading-relaxed mb-8">
-            Automatically discover local businesses in your target area that lack a proper website or rely entirely on social media pages. Pitch them custom web proposals in 1-click.
+            Automatically discover local businesses in your target area that lack a proper website. Pitch them custom web proposals in 1-click.
           </p>
 
-          <div className="grid grid-cols-1 sm:grid-cols-3 gap-4 max-w-3xl mx-auto mb-8 text-left">
+          <div className="grid grid-cols-1 sm:grid-cols-4 gap-4 max-w-4xl mx-auto mb-8 text-left">
             <div className="bg-slate-50 border border-slate-100 p-4 rounded-2xl">
-              <span className="text-xs font-bold text-indigo-600 uppercase block mb-1">Core Plan</span>
-              <span className="text-xl font-extrabold text-slate-900 block">5 Leads/Search</span>
-              <p className="text-xs text-slate-500 mt-1">Ideal for starting agency prospectors.</p>
+              <span className="text-xs font-bold text-indigo-600 uppercase block mb-1">Free Tier</span>
+              <span className="text-lg font-extrabold text-slate-900 block">3 Leads/Search</span>
+              <p className="text-[11px] text-slate-500 mt-1">10 searches per month.</p>
             </div>
             <div className="bg-slate-50 border border-slate-100 p-4 rounded-2xl">
-              <span className="text-xs font-bold text-indigo-600 uppercase block mb-1">Plus Plan</span>
-              <span className="text-xl font-extrabold text-slate-900 block">10 Leads/Search</span>
-              <p className="text-xs text-slate-500 mt-1">For growing outreach agencies.</p>
+              <span className="text-xs font-bold text-indigo-600 uppercase block mb-1">Starter</span>
+              <span className="text-lg font-extrabold text-slate-900 block">5 Leads/Search</span>
+              <p className="text-[11px] text-slate-500 mt-1">50 searches per month.</p>
+            </div>
+            <div className="bg-slate-50 border border-slate-100 p-4 rounded-2xl border-indigo-300 ring-1 ring-indigo-500/20">
+              <span className="text-xs font-bold text-indigo-600 uppercase block mb-1">Pro Plan</span>
+              <span className="text-lg font-extrabold text-slate-900 block">10 Leads/Search</span>
+              <p className="text-[11px] text-slate-500 mt-1">200 searches per month.</p>
             </div>
             <div className="bg-slate-50 border border-slate-100 p-4 rounded-2xl">
-              <span className="text-xs font-bold text-indigo-600 uppercase block mb-1">Ultimate Plan</span>
-              <span className="text-xl font-extrabold text-slate-900 block">Unlimited Results</span>
-              <p className="text-xs text-slate-500 mt-1">Full database scan with zero limits.</p>
+              <span className="text-xs font-bold text-indigo-600 uppercase block mb-1">Agency</span>
+              <span className="text-lg font-extrabold text-slate-900 block">Unlimited Results</span>
+              <p className="text-[11px] text-slate-500 mt-1">600 searches per month.</p>
             </div>
           </div>
 
@@ -215,7 +225,13 @@ export const LeadFinder: React.FC<LeadFinderProps> = ({
           <div className="flex items-center gap-2 text-xs font-medium self-start md:self-auto">
             <span className="bg-indigo-50 border border-indigo-100 text-indigo-700 px-3 py-1 rounded-full font-bold flex items-center gap-1.5">
               <Zap className="w-3.5 h-3.5 text-amber-500 fill-amber-400" />
-              <span>{plan.toUpperCase()} TIER: {plan === 'core' ? '5 leads/search' : plan === 'plus' ? '10 leads/search' : plan === 'ultimate' ? 'Unlimited leads' : '3 leads/search'}</span>
+              <span>
+                {plan === 'free' ? 'FREE TIER' : plan === 'starter' ? 'STARTER' : plan === 'pro' ? 'PRO PLAN' : 'AGENCY'}: {
+                  plan === 'starter' ? '5 leads/search' : 
+                  plan === 'pro' ? '10 leads/search' : 
+                  plan === 'agency' ? 'Unlimited leads' : '3 leads/search'
+                }
+              </span>
             </span>
             <span className="bg-slate-100 border border-slate-200 text-slate-600 px-3 py-1 rounded-full font-bold">
               {usesUsedToday} / {maxUses} Daily Credits Used
@@ -333,11 +349,11 @@ export const LeadFinder: React.FC<LeadFinderProps> = ({
             </div>
 
             {/* ACTION BUTTONS */}
-            <div className="flex items-center gap-2.5 shrink-0 pt-2 lg:pt-0 border-t lg:border-t-0 border-slate-100">
+            <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-2.5 shrink-0 pt-2 lg:pt-0 border-t lg:border-t-0 border-slate-100 w-full lg:w-auto">
               <button
                 type="button"
                 onClick={() => onPitchBusiness(selectedLead)}
-                className="px-4 py-2.5 rounded-xl bg-slate-900 hover:bg-slate-800 text-white font-extrabold text-xs tracking-wide shadow-sm transition-all cursor-pointer flex items-center gap-2 hover:scale-[1.02]"
+                className="w-full sm:w-auto justify-center px-4 py-2.5 rounded-xl bg-slate-900 hover:bg-slate-800 text-white font-extrabold text-xs tracking-wide shadow-sm transition-all cursor-pointer flex items-center gap-2 hover:scale-[1.02]"
               >
                 <Sparkles className="w-3.5 h-3.5 text-amber-300" />
                 <span>Pitch This Business</span>
@@ -346,7 +362,7 @@ export const LeadFinder: React.FC<LeadFinderProps> = ({
               <button
                 type="button"
                 onClick={() => onBuildWebsite(selectedLead)}
-                className="px-5 py-2.5 rounded-xl bg-gradient-to-r from-blue-600 via-indigo-600 to-purple-600 text-white font-extrabold text-xs tracking-wide shadow-md shadow-indigo-200 hover:opacity-95 transition-all cursor-pointer flex items-center gap-2 hover:scale-[1.02]"
+                className="w-full sm:w-auto justify-center px-5 py-2.5 rounded-xl bg-gradient-to-r from-blue-600 via-indigo-600 to-purple-600 text-white font-extrabold text-xs tracking-wide shadow-md shadow-indigo-200 hover:opacity-95 transition-all cursor-pointer flex items-center gap-2 hover:scale-[1.02]"
               >
                 <Globe className="w-3.5 h-3.5" />
                 <span>Build a Website</span>

@@ -1210,7 +1210,7 @@ export const Finance: React.FC<FinanceProps> = ({
                           onClick={() => handleUpdateClientStatus(selectedClient.id, st)}
                           className={`py-2 text-[10px] font-extrabold rounded-xl transition-all cursor-pointer ${
                             isActive 
-                              ? 'bg-slate-900 text-white shadow-xs' 
+                              ? 'bg-indigo-600 text-white shadow-xs' 
                               : 'text-slate-600 hover:text-slate-900 hover:bg-white/60'
                           }`}
                         >

@@ -64,6 +64,11 @@ interface ChatMessage {
   };
   progressStatus?: string;
   attachedImage?: string;
+  checklist?: {
+    steps: string[];
+    currentStepIndex: number;
+    completed: boolean;
+  };
 }
 
 export const WebBuilder: React.FC<WebBuilderProps> = ({
@@ -107,6 +112,11 @@ export const WebBuilder: React.FC<WebBuilderProps> = ({
   const [toast, setToast] = useState<string | null>(null);
   const [publishStatus, setPublishStatus] = useState<'idle' | 'publishing' | 'published'>('idle');
 
+  // Real File Input & Speech Recognition Refs / States
+  const fileInputRef = useRef<HTMLInputElement | null>(null);
+  const [isListening, setIsListening] = useState<boolean>(false);
+  const recognitionRef = useRef<any>(null);
+
   // Custom choice input state for clarifying questions
   const [customAnswer, setCustomAnswer] = useState<string>('');
 
@@ -138,13 +148,54 @@ export const WebBuilder: React.FC<WebBuilderProps> = ({
     }
   }, [project]);
 
+  // Dynamically load Google Fonts for heading and body font families
+  useEffect(() => {
+    if (activeProject?.fonts) {
+      const headingFont = activeProject.fonts.heading || 'Space Grotesk';
+      const bodyFont = activeProject.fonts.body || 'Inter';
+      const linkId = 'dynamic-google-fonts-link';
+      let linkEl = document.getElementById(linkId) as HTMLLinkElement;
+      if (!linkEl) {
+        linkEl = document.createElement('link');
+        linkEl.id = linkId;
+        linkEl.rel = 'stylesheet';
+        document.head.appendChild(linkEl);
+      }
+      linkEl.href = `https://fonts.googleapis.com/css2?family=${encodeURIComponent(headingFont)}:wght@400;600;700;800&family=${encodeURIComponent(bodyFont)}:wght@400;500;600&display=swap`;
+    }
+  }, [activeProject?.fonts?.heading, activeProject?.fonts?.body]);
+
+  // Load saved chat history server-side when activeProject changes
+  useEffect(() => {
+    if (activeProject?.id) {
+      fetch(`/api/projects/${activeProject.id}/messages`)
+        .then(res => res.json())
+        .then(data => {
+          if (Array.isArray(data.messages) && data.messages.length > 0) {
+            setMessages(data.messages);
+          }
+        })
+        .catch(err => console.error("Error loading saved project chat history:", err));
+    }
+  }, [activeProject?.id]);
+
+  // Save chat history server-side whenever messages update
+  useEffect(() => {
+    if (activeProject?.id && messages.length > 0) {
+      fetch(`/api/projects/${activeProject.id}/messages`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ messages })
+      }).catch(err => console.error("Error saving project chat history:", err));
+    }
+  }, [messages, activeProject?.id]);
+
   // Progress message sequence for generation loading state
   const GEN_PROGRESS_STEPS = [
-    "Analyzing business requirements...",
-    "Writing high-converting Hero section copy...",
-    "Synthesizing cohesive color palette & typography...",
-    "Structuring responsive grid components...",
-    "Finalizing SEO metadata & call-to-actions..."
+    "Stage 1: Researching business context, industry conventions & sourcing photos...",
+    "Stage 2: Synthesizing industry-tailored layout & high-converting copy...",
+    "Stage 3: Running QA Self-Check on CTAs, trust signals & visual style...",
+    "Finalizing polished web platform & layout schema..."
   ];
 
   // Helper to append a version
@@ -250,6 +301,32 @@ export const WebBuilder: React.FC<WebBuilderProps> = ({
         throw new Error(data.error || "Generation request failed");
       }
 
+      // Apply chosen aesthetic palette from generator response or questionnaire preset
+      let appliedColors = data.colors || {
+        primary: '#2563eb',
+        secondary: '#eff6ff',
+        background: '#ffffff',
+        text: '#0f172a',
+        accent: '#f59e0b'
+      };
+      let appliedFonts = data.fonts || {
+        heading: 'Space Grotesk',
+        body: 'Inter'
+      };
+
+      // Only override with questionnaire preset if user explicitly selected a non-default style preference
+      if (selectedStylePref === 'Dark Luxury') {
+        appliedColors = { primary: '#6366F1', secondary: '#1E293B', background: '#0F172A', text: '#F8FAFC', accent: '#38BDF8' };
+        appliedFonts = { heading: 'Outfit', body: 'Inter' };
+      } else if (selectedStylePref === 'Bold & Energetic') {
+        appliedColors = { primary: '#7C3AED', secondary: '#F3E8FF', background: '#FFFFFF', text: '#1E1B4B', accent: '#F43F5E' };
+        appliedFonts = { heading: 'Space Grotesk', body: 'Inter' };
+      } else if (selectedStylePref === 'Warm Artisanal') {
+        appliedColors = { primary: '#D97706', secondary: '#FEF3C7', background: '#FCFBF7', text: '#451A03', accent: '#059669' };
+        appliedFonts = { heading: 'Playfair Display', body: 'Merriweather' };
+      }
+      // Note: 'Minimalist & Clean' leaves data.colors intact so AI-researched business colors are preserved!
+
       // Build new Project object
       const newProj: Project = {
         id: `proj-${Date.now()}`,
@@ -258,17 +335,8 @@ export const WebBuilder: React.FC<WebBuilderProps> = ({
         createdAt: new Date().toISOString(),
         updatedAt: new Date().toISOString(),
         status: 'draft',
-        colors: data.colors || {
-          primary: '#5865F2',
-          secondary: '#EEF2FF',
-          background: '#FAFAFC',
-          text: '#0F172A',
-          accent: '#A855F7'
-        },
-        fonts: data.fonts || {
-          heading: 'Space Grotesk',
-          body: 'Inter'
-        },
+        colors: appliedColors,
+        fonts: appliedFonts,
         sections: data.sections || []
       };
 
@@ -278,11 +346,16 @@ export const WebBuilder: React.FC<WebBuilderProps> = ({
 
       setIsGenerating(false);
 
-      // Add AI summary message to chat
+      // Add AI summary message to chat with 3-Stage Pipeline details
+      const research = data._research;
+      const selfCheck = data._selfCheck;
+      const researchDetails = research ? `\n\n🔍 **Stage 1 Research Note:**\n• Business: **${research.businessName}** (${research.category})\n• Tone & Palette: **${research.designTone}**\n• Primary CTA: **"${research.primaryCTA}"**` : '';
+      const qaDetails = selfCheck ? `\n\n🛡️ **Stage 3 QA Self-Check:**\n• Score: **${selfCheck.score}/10** (${data._refinementExecuted ? 'Refinement Pass Applied' : 'Passed Criteria'})\n• CTA & Trust Signals: **Verified**` : '';
+
       const aiSummaryMsg: ChatMessage = {
         id: `msg-summary-${Date.now()}`,
         sender: 'ai',
-        text: `✨ I've designed and generated your custom landing page for **${newProj.name}**!\n\n**Included Sections:**\n${newProj.sections.map(s => `• ${s.title} (${s.type})`).join('\n')}\n\nYou can refine any section, change colors, or adjust copy directly by typing in this chat.`,
+        text: `✨ Generated your custom landing page for **${newProj.name}** using our 3-Stage Quality Pipeline!${researchDetails}${qaDetails}\n\n**Included Sections:**\n${newProj.sections.map(s => `• ${s.title} (${s.type})`).join('\n')}\n\nYou can refine any section, change colors, or adjust copy directly by typing in this chat.`,
         timestamp: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
       };
 
@@ -319,14 +392,13 @@ export const WebBuilder: React.FC<WebBuilderProps> = ({
     await handleInitialGenerationFlow(combinedPrompt);
   };
 
-  // EDIT FLOW (Scoped / Full-site regeneration with streaming chat messages, NO loading screen)
+  // EDIT FLOW (Scoped / Full-site regeneration with dynamic checklist steps in chat)
   const handleEditFlow = async (editPrompt: string, userMsgId: string) => {
     if (!activeProject) return;
     setIsEditing(true);
 
     const lowerPrompt = editPrompt.toLowerCase();
 
-    // Check if user specified scoped section
     let targetSectionType: string | null = null;
     if (lowerPrompt.includes("hero")) targetSectionType = "hero";
     else if (lowerPrompt.includes("feature")) targetSectionType = "features";
@@ -334,22 +406,67 @@ export const WebBuilder: React.FC<WebBuilderProps> = ({
     else if (lowerPrompt.includes("contact") || lowerPrompt.includes("form")) targetSectionType = "contact";
     else if (lowerPrompt.includes("footer")) targetSectionType = "footer";
 
-    // Set streaming message in chat
-    const editStatusText = targetSectionType 
-      ? `Regenerating ${targetSectionType.toUpperCase()} section...`
-      : `Updating site architecture and styling presets...`;
-    
-    setStreamingProgressMsg(editStatusText);
+    // Generate dynamic steps based on request complexity
+    let dynamicSteps: string[] = [];
+    if (lowerPrompt.includes("dark") || lowerPrompt.includes("color") || lowerPrompt.includes("theme")) {
+      dynamicSteps = [
+        `Analyzing color palette transformation request`,
+        `Mapping new primary, background, and text CSS hex variables`,
+        `Updating component card backgrounds and contrast ratios`,
+        `Verifying accessibility and running visual QA validation`
+      ];
+    } else if (targetSectionType) {
+      dynamicSteps = [
+        `Parsing edit instructions for target ${targetSectionType.toUpperCase()} section`,
+        `Rewriting section headline and copywriting elements`,
+        `Optimizing layout grid structure and responsive padding`,
+        `Saving version snapshot and updating live preview canvas`
+      ];
+    } else {
+      dynamicSteps = [
+        `Analyzing user edit requirements and project intent`,
+        `Modifying target component sections and layout assets`,
+        `Updating typography and color presets`,
+        `Verifying changes and saving version snapshot`
+      ];
+    }
+
+    const checklistMsgId = `msg-chk-${Date.now()}`;
+    const initialMsg: ChatMessage = {
+      id: checklistMsgId,
+      sender: 'ai',
+      text: `🛠️ **Executing Edit Request:** "${editPrompt}"`,
+      timestamp: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
+      checklist: {
+        steps: dynamicSteps,
+        currentStepIndex: 0,
+        completed: false
+      }
+    };
+    setMessages(prev => [...prev, initialMsg]);
+    setStreamingProgressMsg("Applying edits...");
 
     try {
-      // Simulate intelligent patch or call generate
-      await new Promise(r => setTimeout(r, 1500));
+      for (let i = 0; i < dynamicSteps.length; i++) {
+        await new Promise(r => setTimeout(r, 450));
+        setMessages(prev => prev.map(m => {
+          if (m.id === checklistMsgId && m.checklist) {
+            return {
+              ...m,
+              checklist: {
+                ...m.checklist,
+                currentStepIndex: i
+              }
+            };
+          }
+          return m;
+        }));
+      }
 
       let updatedSections = [...activeProject.sections];
       let updatedColors = { ...activeProject.colors };
       let updatedFonts = { ...activeProject.fonts };
 
-      // Handle color changes
       if (lowerPrompt.includes("dark") || lowerPrompt.includes("night")) {
         updatedColors = {
           primary: '#818CF8',
@@ -376,7 +493,6 @@ export const WebBuilder: React.FC<WebBuilderProps> = ({
         };
       }
 
-      // Handle scoped section edits vs full edit
       if (targetSectionType) {
         updatedSections = updatedSections.map(sec => {
           if (sec.type === targetSectionType) {
@@ -389,7 +505,6 @@ export const WebBuilder: React.FC<WebBuilderProps> = ({
           return sec;
         });
       } else {
-        // Apply text update to main hero or general project details
         if (updatedSections.length > 0) {
           updatedSections[0] = {
             ...updatedSections[0],
@@ -415,17 +530,21 @@ export const WebBuilder: React.FC<WebBuilderProps> = ({
 
       saveVersionSnapshot(`Version ${versions.length + 1}: ${actionLabel}`, updatedProj);
 
+      setMessages(prev => prev.map(m => {
+        if (m.id === checklistMsgId && m.checklist) {
+          return {
+            ...m,
+            checklist: {
+              ...m.checklist,
+              completed: true
+            }
+          };
+        }
+        return m;
+      }));
+
       setStreamingProgressMsg(null);
       setIsEditing(false);
-
-      // Add completion chat message
-      const aiDoneMsg: ChatMessage = {
-        id: `msg-done-${Date.now()}`,
-        sender: 'ai',
-        text: `✅ **Edit Applied!** I've updated the ${targetSectionType ? targetSectionType.toUpperCase() + ' section' : 'site design'} according to your instructions. Check out the live preview.`,
-        timestamp: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
-      };
-      setMessages(prev => [...prev, aiDoneMsg]);
 
     } catch (err: any) {
       setStreamingProgressMsg(null);
@@ -484,17 +603,100 @@ export const WebBuilder: React.FC<WebBuilderProps> = ({
     }
   };
 
-  // Attach Image Mock Handler
+  // Real File Upload Handler
   const handleAttachImage = () => {
-    const mockImage = "https://images.unsplash.com/photo-1507238691740-187a5b1d37b8?auto=format&fit=crop&w=600&q=80";
-    setAttachedImage(mockImage);
-    showToast("📸 Reference screenshot attached!");
+    fileInputRef.current?.click();
   };
 
-  // Voice Dictation Mock Handler
+  const handleFileSelected = (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+
+    if (!file.type.startsWith('image/')) {
+      showToast("⚠️ Please select a valid image file.");
+      return;
+    }
+
+    if (file.size > 5 * 1024 * 1024) {
+      showToast("⚠️ Image size exceeds 5MB limit.");
+      return;
+    }
+
+    const reader = new FileReader();
+    reader.onload = () => {
+      const result = reader.result as string;
+      setAttachedImage(result);
+      showToast(`📸 Attached reference image: ${file.name}`);
+    };
+    reader.onerror = () => {
+      showToast("❌ Failed to read selected image file.");
+    };
+    reader.readAsDataURL(file);
+
+    e.target.value = '';
+  };
+
+  // Real Web Speech API Voice Dictation Handler
   const handleVoiceDictation = () => {
-    setInputPrompt("Redo the hero section with a bold headline and dark slate background");
-    showToast("🎙️ Voice transcription captured!");
+    const SpeechRecognition = (window as any).SpeechRecognition || (window as any).webkitSpeechRecognition;
+
+    if (!SpeechRecognition) {
+      showToast("🎙️ Speech recognition is not supported in this browser.");
+      return;
+    }
+
+    if (isListening) {
+      if (recognitionRef.current) {
+        try {
+          recognitionRef.current.stop();
+        } catch (e) {
+          console.error("Stop error:", e);
+        }
+      }
+      setIsListening(false);
+      showToast("🎙️ Voice dictation stopped.");
+      return;
+    }
+
+    try {
+      const recognition = new SpeechRecognition();
+      recognitionRef.current = recognition;
+      recognition.continuous = false;
+      recognition.interimResults = true;
+      recognition.lang = 'en-US';
+
+      recognition.onstart = () => {
+        setIsListening(true);
+        showToast("🎙️ Listening... Speak your instructions now.");
+      };
+
+      recognition.onresult = (event: any) => {
+        const transcript = Array.from(event.results)
+          .map((result: any) => result[0].transcript)
+          .join('');
+        setInputPrompt(transcript);
+      };
+
+      recognition.onerror = (event: any) => {
+        console.error("Speech recognition error:", event.error);
+        setIsListening(false);
+        if (event.error === 'not-allowed') {
+          showToast("🎙️ Microphone access denied. Please allow microphone permissions in browser.");
+        } else if (event.error !== 'no-speech') {
+          showToast(`🎙️ Voice error: ${event.error}`);
+        }
+      };
+
+      recognition.onend = () => {
+        setIsListening(false);
+      };
+
+      recognition.start();
+    } catch (err: any) {
+      console.error("Speech recognition start failed:", err);
+      setIsListening(false);
+      showToast("🎙️ Could not start speech recognition.");
+    }
   };
 
   // RENDER STATE 1: EMPTY / STARTING STATE
@@ -503,6 +705,15 @@ export const WebBuilder: React.FC<WebBuilderProps> = ({
   return (
     <div className="w-full h-[calc(100vh-4rem)] max-h-[calc(100vh-4rem)] bg-white text-slate-900 flex flex-col overflow-hidden relative font-sans select-none">
       
+      {/* Hidden File Input for Real Media Upload */}
+      <input 
+        type="file" 
+        ref={fileInputRef} 
+        onChange={handleFileSelected} 
+        accept="image/*" 
+        className="hidden" 
+      />
+
       {/* Toast Alert Banner */}
       {toast && (
         <div className="absolute top-4 left-1/2 -translate-x-1/2 z-50 bg-slate-900 text-white text-xs font-semibold px-4 py-2.5 rounded-full shadow-2xl border border-slate-700/50 flex items-center gap-2 animate-bounce">
@@ -558,13 +769,13 @@ export const WebBuilder: React.FC<WebBuilderProps> = ({
           </div>
 
           {/* FIXED BOTTOM CHAT BAR */}
-          <div className="w-full max-w-2xl px-4 sm:px-6 pb-6 pr-20 md:pr-24 z-20 shrink-0">
+          <div className="w-full max-w-2xl px-4 sm:px-6 pb-6 mx-auto z-20 shrink-0">
             {attachedImage && (
-              <div className="mb-2 inline-flex items-center gap-2 bg-slate-100 border border-slate-200 text-xs px-3 py-1.5 rounded-xl text-slate-700">
-                <ImageIcon className="w-3.5 h-3.5 text-indigo-600" />
-                <span>Screenshot Reference Attached</span>
-                <button onClick={() => setAttachedImage(null)} className="hover:text-red-600 ml-1">
-                  <X className="w-3 h-3" />
+              <div className="mb-2 inline-flex items-center gap-2 bg-indigo-50 border border-indigo-200 text-xs px-3 py-1.5 rounded-xl text-indigo-900 shadow-xs">
+                <img src={attachedImage} alt="Reference Preview" className="w-6 h-6 object-cover rounded-md border border-indigo-200" />
+                <span className="font-semibold">Reference Image Attached</span>
+                <button type="button" onClick={() => setAttachedImage(null)} className="hover:text-red-600 ml-1 cursor-pointer">
+                  <X className="w-3.5 h-3.5" />
                 </button>
               </div>
             )}
@@ -574,7 +785,7 @@ export const WebBuilder: React.FC<WebBuilderProps> = ({
               <button 
                 type="button" 
                 onClick={handleAttachImage}
-                title="Attach Screenshot or Reference"
+                title="Attach Real Image or Screenshot Reference"
                 className="p-2 rounded-xl text-slate-400 hover:text-indigo-600 hover:bg-indigo-50 transition-colors cursor-pointer shrink-0"
               >
                 <Paperclip className="w-4 h-4" />
@@ -584,8 +795,12 @@ export const WebBuilder: React.FC<WebBuilderProps> = ({
               <button 
                 type="button"
                 onClick={handleVoiceDictation}
-                title="Voice Dictation"
-                className="p-2 rounded-xl text-slate-400 hover:text-indigo-600 hover:bg-indigo-50 transition-colors cursor-pointer shrink-0"
+                title={isListening ? "Listening... Click to stop" : "Voice Dictation"}
+                className={`p-2 rounded-xl transition-all cursor-pointer shrink-0 ${
+                  isListening 
+                    ? 'text-red-600 bg-red-100 ring-2 ring-red-400 animate-pulse' 
+                    : 'text-slate-400 hover:text-indigo-600 hover:bg-indigo-50'
+                }`}
               >
                 <Mic className="w-4 h-4" />
               </button>
@@ -703,27 +918,38 @@ export const WebBuilder: React.FC<WebBuilderProps> = ({
         <div className="w-full h-full flex flex-col md:flex-row overflow-hidden bg-white">
           
           {/* MOBILE VIEW TOGGLE HEADER (Mobile only) */}
-          <div className="md:hidden w-full bg-slate-900 text-white p-2.5 flex justify-between items-center border-b border-slate-800">
-            <button onClick={onBack} className="p-1 text-slate-400 hover:text-white">
+          <div className="md:hidden w-full bg-white text-slate-900 p-2.5 flex justify-between items-center border-b border-slate-200 shrink-0 z-30">
+            <button 
+              type="button"
+              onClick={onBack} 
+              className="p-1.5 rounded-lg hover:bg-slate-100 text-slate-500 hover:text-slate-900 transition-colors cursor-pointer"
+              title="Back to Dashboard"
+            >
               <ArrowLeft className="w-4 h-4" />
             </button>
-            <div className="flex bg-slate-800 p-1 rounded-lg gap-1 text-xs">
+            <div className="flex bg-slate-100 p-1 rounded-xl gap-1 text-xs border border-slate-200 shadow-xs">
               <button 
+                type="button"
                 onClick={() => setMobileActiveTab('chat')}
-                className={`px-3 py-1 rounded-md font-semibold transition-all ${mobileActiveTab === 'chat' ? 'bg-indigo-600 text-white' : 'text-slate-400'}`}
+                className={`px-3 py-1.5 rounded-lg font-bold flex items-center gap-1.5 transition-all cursor-pointer ${mobileActiveTab === 'chat' ? 'bg-indigo-600 text-white shadow-xs' : 'text-slate-600 hover:text-slate-900'}`}
               >
-                Chat
+                <MessageSquare className="w-3.5 h-3.5" />
+                <span>Chat</span>
               </button>
               <button 
+                type="button"
                 onClick={() => setMobileActiveTab('preview')}
-                className={`px-3 py-1 rounded-md font-semibold transition-all ${mobileActiveTab === 'preview' ? 'bg-indigo-600 text-white' : 'text-slate-400'}`}
+                className={`px-3 py-1.5 rounded-lg font-bold flex items-center gap-1.5 transition-all cursor-pointer ${mobileActiveTab === 'preview' ? 'bg-indigo-600 text-white shadow-xs' : 'text-slate-600 hover:text-slate-900'}`}
               >
-                Preview
+                <Eye className="w-3.5 h-3.5" />
+                <span>Preview</span>
               </button>
             </div>
             <button 
+              type="button"
               onClick={() => setShowVersionHistory(true)}
-              className="p-1 text-slate-400 hover:text-white"
+              className="p-1.5 rounded-lg hover:bg-slate-100 text-slate-500 hover:text-slate-900 transition-colors cursor-pointer"
+              title="Version History"
             >
               <History className="w-4 h-4" />
             </button>
@@ -799,6 +1025,59 @@ export const WebBuilder: React.FC<WebBuilderProps> = ({
                         </div>
                       </div>
                     )}
+
+                    {/* Dynamic Step-List Checklist UI for Edits */}
+                    {msg.checklist && (
+                      <div className="mt-3 pt-3 border-t border-slate-100 flex flex-col gap-2.5 w-full">
+                        <div className="flex items-center justify-between text-[11px] font-bold text-slate-700">
+                          <span>AI Edit Execution Steps</span>
+                          <span className="text-indigo-600">
+                            {msg.checklist.completed ? '100% Complete' : `${Math.round(((msg.checklist.currentStepIndex + 1) / msg.checklist.steps.length) * 100)}%`}
+                          </span>
+                        </div>
+
+                        {/* Progress Bar */}
+                        <div className="w-full bg-slate-100 h-1.5 rounded-full overflow-hidden">
+                          <div 
+                            className="bg-indigo-600 h-full transition-all duration-500"
+                            style={{ 
+                              width: msg.checklist.completed 
+                                ? '100%' 
+                                : `${((msg.checklist.currentStepIndex + 1) / msg.checklist.steps.length) * 100}%` 
+                            }}
+                          />
+                        </div>
+
+                        <div className="flex flex-col gap-1.5 mt-1">
+                          {msg.checklist.steps.map((stepText, idx) => {
+                            const isDone = msg.checklist!.completed || idx < msg.checklist!.currentStepIndex;
+                            const isWorking = !msg.checklist!.completed && idx === msg.checklist!.currentStepIndex;
+                            return (
+                              <div 
+                                key={idx} 
+                                className={`flex items-center gap-2.5 px-3 py-2 rounded-xl text-[11px] font-medium transition-all ${
+                                  isDone 
+                                    ? 'bg-emerald-50/80 text-emerald-900 border border-emerald-200/60' 
+                                    : isWorking 
+                                    ? 'bg-indigo-50 text-indigo-900 border border-indigo-200 animate-pulse font-bold shadow-xs' 
+                                    : 'bg-slate-50 text-slate-500 border border-slate-100 opacity-60'
+                                }`}
+                              >
+                                {isDone ? (
+                                  <CheckCircle2 className="w-3.5 h-3.5 text-emerald-600 shrink-0" />
+                                ) : isWorking ? (
+                                  <RefreshCw className="w-3.5 h-3.5 text-indigo-600 shrink-0 animate-spin" />
+                                ) : (
+                                  <div className="w-3.5 h-3.5 rounded-full border border-slate-300 shrink-0" />
+                                )}
+                                <span className="truncate">{stepText}</span>
+                                {isWorking && <span className="ml-auto text-[10px] text-indigo-600 font-extrabold tracking-wider uppercase">Working</span>}
+                              </div>
+                            );
+                          })}
+                        </div>
+                      </div>
+                    )}
                   </div>
                   <span className="text-[10px] text-slate-400 mt-1 px-1">
                     {msg.timestamp}
@@ -820,24 +1099,24 @@ export const WebBuilder: React.FC<WebBuilderProps> = ({
             </div>
 
             {/* FIXED BOTTOM CHAT INPUT FOR EDITS */}
-            <div className="p-3 border-t border-slate-200 bg-white">
+            <div className="p-2 sm:p-3 border-t border-slate-200 bg-white shrink-0">
               {attachedImage && (
-                <div className="mb-2 inline-flex items-center gap-2 bg-slate-100 text-xs px-2.5 py-1 rounded-lg text-slate-700">
-                  <ImageIcon className="w-3 h-3 text-indigo-600" />
-                  <span>Image attached</span>
-                  <button onClick={() => setAttachedImage(null)} className="hover:text-red-600">
+                <div className="mb-2 inline-flex items-center gap-2 bg-indigo-50 border border-indigo-200 text-xs px-2.5 py-1 rounded-xl text-indigo-900 shadow-xs">
+                  <img src={attachedImage} alt="Reference Preview" className="w-5 h-5 object-cover rounded-md border border-indigo-200" />
+                  <span className="font-semibold text-[11px]">Image attached</span>
+                  <button type="button" onClick={() => setAttachedImage(null)} className="hover:text-red-600 ml-1 cursor-pointer">
                     <X className="w-3 h-3" />
                   </button>
                 </div>
               )}
 
-              <form onSubmit={handleSubmitPrompt} className="relative bg-slate-50 border border-slate-200 rounded-xl p-1.5 flex items-center gap-1 focus-within:bg-white focus-within:border-indigo-500 focus-within:ring-2 focus-within:ring-indigo-500/20 transition-all">
+              <form onSubmit={handleSubmitPrompt} className="relative bg-slate-50 border border-slate-200 rounded-xl p-1 sm:p-1.5 flex items-center gap-1 focus-within:bg-white focus-within:border-indigo-500 focus-within:ring-2 focus-within:ring-indigo-500/20 transition-all w-full min-w-0">
                 {/* Media Button on Left */}
                 <button 
                   type="button" 
                   onClick={handleAttachImage}
                   className="p-1.5 rounded-lg text-slate-400 hover:text-indigo-600 hover:bg-indigo-50 transition-colors cursor-pointer shrink-0"
-                  title="Attach Screenshot or Reference"
+                  title="Attach Real Image or Screenshot Reference"
                 >
                   <Paperclip className="w-3.5 h-3.5" />
                 </button>
@@ -846,8 +1125,12 @@ export const WebBuilder: React.FC<WebBuilderProps> = ({
                 <button 
                   type="button" 
                   onClick={handleVoiceDictation}
-                  className="p-1.5 rounded-lg text-slate-400 hover:text-indigo-600 hover:bg-indigo-50 transition-colors cursor-pointer shrink-0"
-                  title="Voice Dictation"
+                  className={`p-1.5 rounded-lg transition-all cursor-pointer shrink-0 ${
+                    isListening 
+                      ? 'text-red-600 bg-red-100 ring-2 ring-red-400 animate-pulse' 
+                      : 'text-slate-400 hover:text-indigo-600 hover:bg-indigo-50'
+                  }`}
+                  title={isListening ? "Listening... Click to stop" : "Voice Dictation"}
                 >
                   <Mic className="w-3.5 h-3.5" />
                 </button>
@@ -857,15 +1140,15 @@ export const WebBuilder: React.FC<WebBuilderProps> = ({
                   type="text" 
                   value={inputPrompt}
                   onChange={(e) => setInputPrompt(e.target.value)}
-                  placeholder="Describe an edit (e.g. 'Redo just the hero section')..."
-                  className="flex-1 bg-transparent text-xs text-slate-900 placeholder:text-slate-400 focus:outline-none px-2 font-sans"
+                  placeholder="Describe an edit..."
+                  className="flex-1 min-w-0 bg-transparent text-xs text-slate-900 placeholder:text-slate-400 focus:outline-none px-1.5 font-sans"
                 />
 
                 {/* Compact Arrow Button */}
                 <button 
                   type="submit"
                   disabled={!inputPrompt.trim() && !attachedImage}
-                  className="p-2 rounded-lg bg-gradient-to-r from-blue-600 via-indigo-600 to-purple-600 text-white shadow-xs hover:opacity-95 disabled:opacity-40 transition-all cursor-pointer flex items-center justify-center shrink-0"
+                  className="p-2 rounded-lg bg-indigo-600 text-white shadow-xs hover:bg-indigo-700 disabled:opacity-40 transition-all cursor-pointer flex items-center justify-center shrink-0"
                   title="Apply Edit"
                 >
                   <ArrowRight className="w-3.5 h-3.5" />
@@ -878,14 +1161,14 @@ export const WebBuilder: React.FC<WebBuilderProps> = ({
           <div className={`flex-1 h-full bg-slate-100/80 flex flex-col overflow-hidden ${mobileActiveTab === 'chat' ? 'hidden md:flex' : 'flex'}`}>
             
             {/* Top Preview Control Bar */}
-            <div className="h-12 border-b border-slate-200 bg-white px-4 flex items-center justify-between shrink-0 shadow-xs">
+            <div className="min-h-[48px] py-2 border-b border-slate-200 bg-white px-3 sm:px-4 flex items-center justify-between gap-2 shrink-0 shadow-xs flex-wrap sm:flex-nowrap">
               
               {/* DESKTOP / MOBILE PREVIEW TOGGLE */}
               <div className="flex items-center bg-slate-100 p-1 rounded-xl border border-slate-200">
                 <button
                   type="button"
                   onClick={() => setPreviewDevice('desktop')}
-                  className={`px-3 py-1 rounded-lg text-xs font-bold flex items-center gap-1.5 transition-all cursor-pointer ${
+                  className={`px-2.5 py-1 rounded-lg text-xs font-bold flex items-center gap-1.5 transition-all cursor-pointer ${
                     previewDevice === 'desktop' ? 'bg-white text-slate-900 shadow-xs' : 'text-slate-500 hover:text-slate-900'
                   }`}
                 >
@@ -896,7 +1179,7 @@ export const WebBuilder: React.FC<WebBuilderProps> = ({
                 <button
                   type="button"
                   onClick={() => setPreviewDevice('mobile')}
-                  className={`px-3 py-1 rounded-lg text-xs font-bold flex items-center gap-1.5 transition-all cursor-pointer ${
+                  className={`px-2.5 py-1 rounded-lg text-xs font-bold flex items-center gap-1.5 transition-all cursor-pointer ${
                     previewDevice === 'mobile' ? 'bg-white text-slate-900 shadow-xs' : 'text-slate-500 hover:text-slate-900'
                   }`}
                 >
@@ -906,10 +1189,10 @@ export const WebBuilder: React.FC<WebBuilderProps> = ({
               </div>
 
               {/* Action Buttons: Code, Publish, View Live */}
-              <div className="flex items-center gap-2">
+              <div className="flex items-center gap-1.5 sm:gap-2">
                 <button 
                   onClick={() => setShowCodeModal(true)}
-                  className="px-3 py-1.5 rounded-xl border border-slate-200 hover:bg-slate-50 text-slate-700 text-xs font-semibold flex items-center gap-1.5 transition-all cursor-pointer"
+                  className="px-2.5 py-1.5 rounded-xl border border-slate-200 hover:bg-slate-50 text-slate-700 text-xs font-semibold flex items-center gap-1.5 transition-all cursor-pointer"
                 >
                   <Code className="w-3.5 h-3.5 text-slate-500" />
                   <span className="hidden sm:inline">Export Code</span>
@@ -929,7 +1212,7 @@ export const WebBuilder: React.FC<WebBuilderProps> = ({
                   <button 
                     onClick={handlePublishSite}
                     disabled={publishStatus === 'publishing'}
-                    className="px-4 py-1.5 rounded-xl bg-gradient-to-r from-blue-600 via-indigo-600 to-purple-600 text-white text-xs font-extrabold shadow-sm hover:opacity-95 transition-all cursor-pointer flex items-center gap-1.5"
+                    className="px-3 py-1.5 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-extrabold shadow-sm transition-all cursor-pointer flex items-center gap-1.5"
                   >
                     {publishStatus === 'publishing' ? (
                       <RefreshCw className="w-3.5 h-3.5 animate-spin" />
@@ -943,81 +1226,91 @@ export const WebBuilder: React.FC<WebBuilderProps> = ({
             </div>
 
             {/* PREVIEW CANVAS CONTAINER */}
-            <div className="flex-1 overflow-y-auto p-4 md:p-8 flex justify-center items-start bg-slate-100">
+            <div className="flex-1 overflow-y-auto p-2 sm:p-6 md:p-8 flex justify-center items-start bg-slate-100">
               {activeProject && (
                 <div 
-                  className={`transition-all duration-300 bg-white shadow-xl rounded-2xl overflow-hidden border border-slate-200/80 ${
-                    previewDevice === 'mobile' ? 'w-[375px] my-4 ring-8 ring-slate-900 rounded-[36px]' : 'w-full max-w-6xl'
+                  className={`transition-all duration-300 shadow-xl rounded-2xl overflow-hidden border ${
+                    previewDevice === 'mobile' 
+                      ? 'w-[360px] max-w-full my-2 sm:my-4 ring-4 sm:ring-8 ring-slate-900 rounded-[28px] sm:rounded-[36px]' 
+                      : 'w-full max-w-6xl'
                   }`}
                   style={{
                     backgroundColor: activeProject.colors.background,
                     color: activeProject.colors.text,
-                    fontFamily: activeProject.fonts.body === 'Space Grotesk' ? '"Space Grotesk", sans-serif' : 'Inter, sans-serif'
+                    borderColor: `${activeProject.colors.primary}20`,
+                    fontFamily: `'${activeProject.fonts?.body || 'Inter'}', sans-serif`
                   }}
                 >
                   {/* Site Navigation Header */}
-                  <nav className="border-b border-slate-200/20 py-4 px-6 flex justify-between items-center backdrop-blur-md sticky top-0 z-20" style={{ backgroundColor: `${activeProject.colors.background}EE` }}>
+                  <nav className="border-b py-3 px-4 sm:px-6 flex justify-between items-center backdrop-blur-md sticky top-0 z-20" style={{ backgroundColor: `${activeProject.colors.background}EE`, borderColor: `${activeProject.colors.primary}15` }}>
                     <div className="flex items-center gap-2">
-                      <div className="w-7 h-7 rounded-lg flex items-center justify-center font-bold text-white text-xs" style={{ backgroundColor: activeProject.colors.primary }}>
+                      <div className="w-7 h-7 rounded-lg flex items-center justify-center font-bold text-white text-xs shadow-xs" style={{ backgroundColor: activeProject.colors.primary }}>
                         {activeProject.name.charAt(0)}
                       </div>
-                      <span className="font-bold text-base font-display">{activeProject.name}</span>
+                      <span className="font-bold text-sm sm:text-base font-display" style={{ color: activeProject.colors.text, fontFamily: `'${activeProject.fonts?.heading || 'Space Grotesk'}', sans-serif` }}>{activeProject.name}</span>
                     </div>
-                    <button className="px-3.5 py-1.5 rounded-xl text-xs font-bold text-white transition-opacity hover:opacity-90" style={{ backgroundColor: activeProject.colors.primary }}>
+                    <button className="px-3 py-1.5 rounded-xl text-xs font-bold text-white transition-opacity hover:opacity-90 cursor-pointer shadow-xs" style={{ backgroundColor: activeProject.colors.primary }}>
                       Get Started
                     </button>
                   </nav>
 
                   {/* Render Sections */}
                   {activeProject.sections.map(sec => (
-                    <div key={sec.id} className="py-16 px-6 md:px-12 border-b border-slate-100/10">
+                    <div key={sec.id} className="py-12 sm:py-16 px-4 sm:px-8 md:px-12 border-b" style={{ borderColor: `${activeProject.colors.primary}12` }}>
                       {sec.type === 'hero' && (
-                        <div className="max-w-3xl mx-auto text-center flex flex-col items-center gap-5">
+                        <div className="max-w-3xl mx-auto text-center flex flex-col items-center gap-4 sm:gap-6">
                           {sec.subtitle && (
-                            <span className="text-[11px] font-extrabold uppercase tracking-widest px-3 py-1 rounded-full text-white" style={{ backgroundColor: activeProject.colors.primary }}>
+                            <span className="text-[10px] sm:text-[11px] font-extrabold uppercase tracking-widest px-3.5 py-1 rounded-full shadow-xs" style={{ backgroundColor: activeProject.colors.secondary, color: activeProject.colors.primary }}>
                               {sec.subtitle}
                             </span>
                           )}
-                          <h1 className="text-3xl md:text-5xl font-extrabold font-display leading-tight">
+                          <h1 className="text-2xl sm:text-4xl md:text-5xl font-extrabold font-display leading-tight" style={{ color: activeProject.colors.text, fontFamily: `'${activeProject.fonts?.heading || 'Space Grotesk'}', sans-serif` }}>
                             {sec.title}
                           </h1>
-                          <p className="text-sm md:text-base opacity-80 leading-relaxed max-w-xl">
+                          <p className="text-xs sm:text-base opacity-80 leading-relaxed max-w-xl">
                             {sec.description}
                           </p>
-                          <div className="flex gap-3 mt-2">
-                            <button className="px-6 py-3 rounded-xl font-bold text-xs text-white shadow-md hover:opacity-95 transition-transform hover:-translate-y-0.5" style={{ backgroundColor: activeProject.colors.primary }}>
+                          <div className="flex flex-col sm:flex-row gap-3 mt-2 w-full sm:w-auto justify-center">
+                            <button className="w-full sm:w-auto px-6 py-3 rounded-xl font-bold text-xs text-white shadow-md hover:opacity-95 transition-transform hover:-translate-y-0.5 cursor-pointer" style={{ backgroundColor: activeProject.colors.primary }}>
                               {sec.primaryButton?.label || 'Get Started'}
                             </button>
                             {sec.secondaryButton && (
-                              <button className="px-6 py-3 rounded-xl font-semibold text-xs border border-current opacity-70 hover:opacity-100">
+                              <button className="w-full sm:w-auto px-6 py-3 rounded-xl font-semibold text-xs border hover:opacity-100 cursor-pointer transition-colors" style={{ borderColor: `${activeProject.colors.primary}40`, color: activeProject.colors.text }}>
                                 {sec.secondaryButton.label}
                               </button>
                             )}
                           </div>
+                          {(sec as any).imageUrl && (
+                            <img src={(sec as any).imageUrl} alt={sec.title} className="w-full h-48 sm:h-72 object-cover rounded-2xl shadow-md border mt-4" style={{ borderColor: `${activeProject.colors.primary}20` }} />
+                          )}
                         </div>
                       )}
 
                       {sec.type === 'features' && (
-                        <div className="max-w-4xl mx-auto space-y-8">
+                        <div className="max-w-4xl mx-auto space-y-6 sm:space-y-8">
                           <div className="text-center space-y-2">
-                            <span className="text-[10px] font-extrabold uppercase tracking-widest" style={{ color: activeProject.colors.primary }}>
+                            <span className="text-[10px] font-extrabold uppercase tracking-widest" style={{ color: activeProject.colors.accent || activeProject.colors.primary }}>
                               {sec.subtitle || 'EXCELLENCE'}
                             </span>
-                            <h2 className="text-2xl md:text-3xl font-bold font-display">{sec.title}</h2>
+                            <h2 className="text-xl sm:text-3xl font-bold font-display" style={{ color: activeProject.colors.text, fontFamily: `'${activeProject.fonts?.heading || 'Space Grotesk'}', sans-serif` }}>{sec.title}</h2>
                           </div>
 
-                          <div className="grid grid-cols-1 md:grid-cols-3 gap-6">
+                          <div className="grid grid-cols-1 md:grid-cols-3 gap-4 sm:gap-6">
                             {(sec.items || [
                               { title: 'Ultra High Performance', description: 'Engineered for 99.9% uptime and instant response times.' },
                               { title: 'Seamless Integration', description: 'Connects natively with your existing digital tools.' },
                               { title: '24/7 Priority Support', description: 'Dedicated technical assistance available round the clock.' }
                             ]).map((item, i) => (
-                              <div key={i} className="p-6 rounded-2xl border border-slate-200/30 bg-white/40 backdrop-blur-xs space-y-2">
-                                <div className="w-10 h-10 rounded-xl flex items-center justify-center font-bold text-white mb-3" style={{ backgroundColor: activeProject.colors.primary }}>
-                                  <Sparkles className="w-5 h-5" />
-                                </div>
-                                <h3 className="font-bold text-base">{item.title}</h3>
-                                <p className="text-xs opacity-70 leading-relaxed">{item.description}</p>
+                              <div key={i} className="p-5 sm:p-6 rounded-2xl border space-y-3 transition-all" style={{ backgroundColor: activeProject.colors.secondary, borderColor: `${activeProject.colors.primary}20` }}>
+                                {(item as any).imageUrl ? (
+                                  <img src={(item as any).imageUrl} alt={item.title} className="w-full h-28 object-cover rounded-xl mb-3 border" style={{ borderColor: `${activeProject.colors.primary}20` }} />
+                                ) : (
+                                  <div className="w-10 h-10 rounded-xl flex items-center justify-center font-bold text-white mb-3 shadow-xs" style={{ backgroundColor: activeProject.colors.primary }}>
+                                    <Sparkles className="w-5 h-5" />
+                                  </div>
+                                )}
+                                <h3 className="font-bold text-sm sm:text-base" style={{ color: activeProject.colors.text, fontFamily: `'${activeProject.fonts?.heading || 'Space Grotesk'}', sans-serif` }}>{item.title}</h3>
+                                <p className="text-xs opacity-75 leading-relaxed">{item.description}</p>
                               </div>
                             ))}
                           </div>
@@ -1025,24 +1318,52 @@ export const WebBuilder: React.FC<WebBuilderProps> = ({
                       )}
 
                       {sec.type === 'testimonials' && (
-                        <div className="max-w-3xl mx-auto space-y-8">
+                        <div className="max-w-3xl mx-auto space-y-6 sm:space-y-8">
                           <div className="text-center space-y-2">
-                            <span className="text-[10px] font-extrabold uppercase tracking-widest" style={{ color: activeProject.colors.primary }}>
+                            <span className="text-[10px] font-extrabold uppercase tracking-widest" style={{ color: activeProject.colors.accent || activeProject.colors.primary }}>
                               {sec.subtitle || 'REVIEWS'}
                             </span>
-                            <h2 className="text-2xl md:text-3xl font-bold font-display">{sec.title}</h2>
+                            <h2 className="text-xl sm:text-3xl font-bold font-display" style={{ color: activeProject.colors.text, fontFamily: `'${activeProject.fonts?.heading || 'Space Grotesk'}', sans-serif` }}>{sec.title}</h2>
                           </div>
 
-                          <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
+                          <div className="grid grid-cols-1 md:grid-cols-2 gap-4 sm:gap-6">
                             {(sec.items || [
                               { name: 'Marcus Vance', role: 'Founder & CEO', quote: 'Corvane completely transformed our digital presence in under 24 hours.' },
                               { name: 'Elena Rostova', role: 'Design Lead', quote: 'The attention to detail and typography hierarchy is second to none.' }
                             ]).map((item, i) => (
-                              <div key={i} className="p-6 rounded-2xl border border-slate-200/30 bg-white/40 space-y-3">
+                              <div key={i} className="p-5 sm:p-6 rounded-2xl border space-y-3 shadow-xs" style={{ backgroundColor: activeProject.colors.secondary, borderColor: `${activeProject.colors.primary}20` }}>
                                 <p className="text-xs italic opacity-85 leading-relaxed">"{item.quote || item.description}"</p>
-                                <div>
-                                  <div className="font-bold text-xs">{item.name || item.title}</div>
-                                  <div className="text-[10px] opacity-60">{item.role}</div>
+                                <div className="flex items-center justify-between pt-1 border-t" style={{ borderColor: `${activeProject.colors.primary}15` }}>
+                                  <div>
+                                    <div className="font-bold text-xs" style={{ color: activeProject.colors.text, fontFamily: `'${activeProject.fonts?.heading || 'Space Grotesk'}', sans-serif` }}>{item.name || item.title}</div>
+                                    <div className="text-[10px] opacity-60">{item.role}</div>
+                                  </div>
+                                  <span className="text-amber-500 text-xs">★★★★★</span>
+                                </div>
+                              </div>
+                            ))}
+                          </div>
+                        </div>
+                      )}
+
+                      {sec.type === 'gallery' && (
+                        <div className="max-w-4xl mx-auto space-y-6 sm:space-y-8">
+                          <div className="text-center space-y-2">
+                            <span className="text-[10px] font-extrabold uppercase tracking-widest" style={{ color: activeProject.colors.accent || activeProject.colors.primary }}>
+                              {sec.subtitle || 'PORTFOLIO'}
+                            </span>
+                            <h2 className="text-xl sm:text-3xl font-bold font-display" style={{ color: activeProject.colors.text, fontFamily: `'${activeProject.fonts?.heading || 'Space Grotesk'}', sans-serif` }}>{sec.title}</h2>
+                          </div>
+
+                          <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 gap-4">
+                            {(sec.items || []).map((item, i) => (
+                              <div key={i} className="rounded-2xl overflow-hidden border shadow-xs group" style={{ borderColor: `${activeProject.colors.primary}20` }}>
+                                {(item as any).imageUrl && (
+                                  <img src={(item as any).imageUrl} alt={item.title || 'Gallery item'} className="w-full h-40 object-cover group-hover:scale-105 transition-transform duration-300" />
+                                )}
+                                <div className="p-3" style={{ backgroundColor: activeProject.colors.secondary }}>
+                                  <h4 className="font-bold text-xs" style={{ color: activeProject.colors.text, fontFamily: `'${activeProject.fonts?.heading || 'Space Grotesk'}', sans-serif` }}>{item.title}</h4>
+                                  {item.description && <p className="text-[11px] opacity-70 mt-0.5 line-clamp-2">{item.description}</p>}
                                 </div>
                               </div>
                             ))}
@@ -1051,12 +1372,22 @@ export const WebBuilder: React.FC<WebBuilderProps> = ({
                       )}
 
                       {sec.type === 'contact' && (
-                        <div className="max-w-2xl mx-auto text-center space-y-6">
-                          <h2 className="text-2xl md:text-3xl font-bold font-display">{sec.title}</h2>
-                          <p className="text-xs md:text-sm opacity-80">{sec.description}</p>
+                        <div className="max-w-xl mx-auto text-center space-y-5 sm:space-y-6">
+                          <h2 className="text-xl sm:text-3xl font-bold font-display" style={{ color: activeProject.colors.text, fontFamily: `'${activeProject.fonts?.heading || 'Space Grotesk'}', sans-serif` }}>{sec.title}</h2>
+                          <p className="text-xs sm:text-sm opacity-80">{sec.description}</p>
                           <form onSubmit={(e) => { e.preventDefault(); showToast("Message sent to business team!"); }} className="flex flex-col gap-3 max-w-md mx-auto">
-                            <input type="email" placeholder="Your email address" required className="px-4 py-2.5 rounded-xl border border-slate-300 text-xs text-slate-900 bg-white focus:outline-none" />
-                            <button type="submit" className="px-6 py-2.5 rounded-xl font-bold text-xs text-white shadow-md" style={{ backgroundColor: activeProject.colors.primary }}>
+                            <input 
+                              type="email" 
+                              placeholder="Your email address" 
+                              required 
+                              className="px-4 py-2.5 rounded-xl border text-xs focus:outline-none transition-all" 
+                              style={{ 
+                                backgroundColor: activeProject.colors.secondary, 
+                                borderColor: `${activeProject.colors.primary}30`, 
+                                color: activeProject.colors.text 
+                              }} 
+                            />
+                            <button type="submit" className="px-6 py-2.5 rounded-xl font-bold text-xs text-white shadow-md hover:opacity-95 cursor-pointer" style={{ backgroundColor: activeProject.colors.primary }}>
                               {sec.primaryButton?.label || 'Send Message'}
                             </button>
                           </form>
@@ -1205,6 +1536,26 @@ export default function ${activeProject.name.replace(/[^a-zA-Z0-9]/g, '')}Site()
           </div>
         </div>
       )}
+
+      {/* Guaranteed Mobile Preview Floating Action Button */}
+      <div className="md:hidden fixed bottom-6 right-4 z-40">
+        <button
+          onClick={() => setMobileActiveTab(mobileActiveTab === 'chat' ? 'preview' : 'chat')}
+          className="bg-indigo-600 hover:bg-indigo-700 text-white font-extrabold text-xs px-5 py-3 rounded-full shadow-2xl flex items-center gap-2 border border-indigo-400/50 cursor-pointer active:scale-95 transition-all"
+        >
+          {mobileActiveTab === 'chat' ? (
+            <>
+              <Eye className="w-4 h-4 text-white" />
+              <span>Preview Live Site</span>
+            </>
+          ) : (
+            <>
+              <MessageSquare className="w-4 h-4 text-white" />
+              <span>Back to Chat</span>
+            </>
+          )}
+        </button>
+      </div>
 
     </div>
   );

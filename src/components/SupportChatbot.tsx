@@ -183,17 +183,17 @@ export default function SupportChatbot({ onNavigate, activeTab }: SupportChatbot
   };
 
   return (
-    <div id="support-chatbot-container" className="fixed bottom-6 right-6 z-[9999] font-sans">
+    <div id="support-chatbot-container" className="fixed bottom-24 md:bottom-6 right-4 sm:right-6 z-[9999] font-sans">
       {/* Floating Trigger Button */}
       {!isOpen && (
         <button
           id="chatbot-trigger-btn"
           onClick={() => setIsOpen(true)}
-          className="w-14 h-14 rounded-full bg-gradient-to-tr from-indigo-600 via-violet-600 to-indigo-500 text-white flex items-center justify-center shadow-lg shadow-indigo-600/30 hover:scale-105 active:scale-95 transition-all duration-300 relative cursor-pointer group"
+          className="w-12 h-12 sm:w-14 sm:h-14 rounded-full bg-gradient-to-tr from-indigo-600 via-violet-600 to-indigo-500 text-white flex items-center justify-center shadow-lg shadow-indigo-600/30 hover:scale-105 active:scale-95 transition-all duration-300 relative cursor-pointer group"
           title="Orientation Assistant"
         >
           <div className="absolute inset-0 rounded-full bg-indigo-500 animate-ping opacity-20 group-hover:opacity-30"></div>
-          <MessageSquare className="w-6 h-6 text-white relative z-10" />
+          <MessageSquare className="w-5 h-5 sm:w-6 sm:h-6 text-white relative z-10" />
         </button>
       )}
 
@@ -201,7 +201,7 @@ export default function SupportChatbot({ onNavigate, activeTab }: SupportChatbot
       {isOpen && (
         <div
           id="chatbot-window"
-          className="w-96 h-[500px] bg-white rounded-3xl border border-slate-150 shadow-2xl flex flex-col overflow-hidden animate-in fade-in slide-in-from-bottom-6 duration-300"
+          className="w-[calc(100vw-2rem)] sm:w-96 max-w-[384px] h-[75vh] max-h-[500px] sm:h-[500px] bg-white rounded-3xl border border-slate-150 shadow-2xl flex flex-col overflow-hidden animate-in fade-in slide-in-from-bottom-6 duration-300"
         >
           {/* Header */}
           <div className="bg-gradient-to-r from-violet-600 to-indigo-600 p-4 flex items-center justify-between text-white shadow-sm flex-shrink-0">

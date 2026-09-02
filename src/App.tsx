@@ -6,7 +6,20 @@ import ProjectBuilder from "./components/ProjectBuilder";
 import SupportChatbot from "./components/SupportChatbot";
 import MarketingPage from "./components/MarketingPage";
 import AdminPanel from "./components/AdminPanel";
+import GlobalToast from "./components/GlobalToast";
+import { SettingsSubTab } from "./components/SettingsPage";
 import { Project } from "./types";
+
+export type UserPlan = 'free' | 'starter' | 'pro' | 'agency';
+
+export function mapPlan(rawPlan: string): UserPlan {
+  const p = (rawPlan || "").toLowerCase().trim();
+  if (p === 'free' || p === 'rookie') return 'free';
+  if (p === 'starter' || p === 'core') return 'starter';
+  if (p === 'pro' || p === 'plus') return 'pro';
+  if (p === 'agency' || p === 'ultimate') return 'agency';
+  return 'pro'; // default fallback
+}
 
 export default function App() {
   const [currentPath, setCurrentPath] = useState(() => 
@@ -31,6 +44,11 @@ export default function App() {
     };
   }, []);
 
+  useEffect(() => {
+    document.documentElement.classList.remove("dark");
+    localStorage.removeItem("corvane_dark_mode");
+  }, []);
+
   const cleanPath = window.location.pathname.toLowerCase().replace(/\/$/, "");
   const hash = window.location.hash.toLowerCase();
   const search = window.location.search.toLowerCase();
@@ -43,7 +61,9 @@ export default function App() {
     search.includes("admin=true") || 
     search.includes("admin=1");
   const [activeTab, setActiveTab] = useState<SidebarTab>('dashboard');
+  const [settingsSubTab, setSettingsSubTab] = useState<SettingsSubTab>('account');
   const [isSidebarOpen, setIsSidebarOpen] = useState(false);
+  const [isSidebarCollapsed, setIsSidebarCollapsed] = useState(false);
   const [projects, setProjects] = useState<Project[]>([]);
   const [selectedProject, setSelectedProject] = useState<Project | null>(null);
   const [isLoggedIn, setIsLoggedIn] = useState<boolean>(false);
@@ -52,7 +72,7 @@ export default function App() {
   const [userEmail, setUserEmail] = useState("guest@example.com");
 
   // Subscription plan states
-  const [plan, setPlanState] = useState<'rookie' | 'core' | 'plus' | 'ultimate'>('plus');
+  const [plan, setPlanState] = useState<UserPlan>('pro');
   const [usesUsedToday, setUsesUsedToday] = useState<number>(() => {
     return Number(localStorage.getItem("siteai_uses_used_today") || "0");
   });
@@ -110,7 +130,7 @@ export default function App() {
         if (data.success && data.user) {
           setIsLoggedIn(true);
           setUserEmail(data.user.email);
-          setPlanState(data.user.plan || "plus");
+          setPlanState(mapPlan(data.user.plan || "pro"));
           if (data.usesUsedToday !== undefined) {
             setUsesUsedToday(data.usesUsedToday);
           }
@@ -142,7 +162,7 @@ export default function App() {
       .catch(() => {});
   }, []);
 
-  const handlePlanChange = async (newPlan: 'rookie' | 'core' | 'plus' | 'ultimate') => {
+  const handlePlanChange = async (newPlan: UserPlan) => {
     try {
       const storedToken = localStorage.getItem("corvane_auth_token");
       const headers: Record<string, string> = { "Content-Type": "application/json" };
@@ -157,7 +177,7 @@ export default function App() {
       if (res.ok) {
         const data = await res.json();
         if (data.user?.plan) {
-          setPlanState(data.user.plan);
+          setPlanState(mapPlan(data.user.plan));
           showAppToast(`Plan updated to ${newPlan.toUpperCase()} successfully!`);
         }
       } else {
@@ -212,10 +232,10 @@ export default function App() {
   };
 
   const planLimits = {
-    rookie: 3,
-    core: 15,
-    plus: 50,
-    ultimate: 150
+    free: 10,
+    starter: 50,
+    pro: 200,
+    agency: 600
   };
 
   const maxUses = planLimits[plan] || 50;
@@ -370,7 +390,10 @@ export default function App() {
 
   return (
     <div id="app-root" className="flex flex-col md:flex-row min-h-screen bg-white text-slate-800 font-sans antialiased overflow-x-hidden selection:bg-indigo-600 selection:text-white relative">
-      {/* Toast Notification */}
+      {/* Global Toast Notification System */}
+      <GlobalToast />
+
+      {/* Legacy Toast Notification fallback */}
       {appToast && (
         <div className="fixed top-5 right-5 z-50 bg-slate-900/95 backdrop-blur-md text-white border border-slate-700/80 px-5 py-3.5 rounded-2xl shadow-2xl text-xs font-semibold animate-in slide-in-from-top-4 duration-300 flex items-center gap-2 max-w-md">
           <span>{appToast}</span>
@@ -404,11 +427,15 @@ export default function App() {
           // Auto-exit project builder if tab switches
           setSelectedProject(null);
         }}
+        settingsSubTab={settingsSubTab}
+        onSettingsSubTabChange={(st) => setSettingsSubTab(st)}
         userEmail={userEmail}
         plan={plan}
         usesUsedToday={usesUsedToday}
         maxUses={maxUses}
         onLogout={handleLogout}
+        isCollapsed={isSidebarCollapsed}
+        onToggleCollapse={() => setIsSidebarCollapsed(!isSidebarCollapsed)}
       />
 
       {/* Main workspace container */}
@@ -417,6 +444,9 @@ export default function App() {
         onTabChange={(tab) => {
           setActiveTab(tab);
         }}
+        settingsSubTab={settingsSubTab}
+        onSettingsSubTabChange={(st) => setSettingsSubTab(st)}
+        userEmail={userEmail}
         onSelectProject={(proj) => {
           setSelectedProject(proj);
           if (proj) setActiveTab('builder');

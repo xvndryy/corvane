@@ -1,0 +1,62 @@
+[
+  {
+    "id": "agency-foundations-legal",
+    "title": "Agency Foundations & Legal Client Contracts",
+    "description": "Essential groundwork for structuring your digital agency, setting up client agreements, and pricing service packages.",
+    "difficulty": "Basics",
+    "requiredPlan": "plus",
+    "filename": "agency-foundations-legal.pdf",
+    "contentType": "pdf",
+    "createdAt": "2026-01-10T10:00:00Z"
+  },
+  {
+    "id": "cold-outreach-mastery",
+    "title": "High-Converting Cold Email & Outreach Scripts",
+    "description": "Proven templates, subject lines, and multi-channel outreach workflows to land discovery calls with local business owners.",
+    "difficulty": "Intermediate",
+    "requiredPlan": "plus",
+    "filename": "cold-outreach-mastery.pdf",
+    "contentType": "pdf",
+    "createdAt": "2026-01-15T10:00:00Z"
+  },
+  {
+    "id": "closing-high-ticket-deals",
+    "title": "Closing High-Ticket Web & Retainer Packages",
+    "description": "How to structure proposals, present ROI scorecards, and close $3,000–$10,000 monthly retainer deals consistently.",
+    "difficulty": "Intermediate",
+    "requiredPlan": "plus",
+    "filename": "closing-high-ticket-deals.pdf",
+    "contentType": "pdf",
+    "createdAt": "2026-02-01T10:00:00Z"
+  },
+  {
+    "id": "agency-scaling-sops",
+    "title": "Agency Scaling Systems & Team SOPs",
+    "description": "Standard operating procedures, contractor hiring frameworks, and automated client onboarding pipelines.",
+    "difficulty": "Advanced",
+    "requiredPlan": "plus",
+    "filename": "agency-scaling-sops.pdf",
+    "contentType": "pdf",
+    "createdAt": "2026-02-15T10:00:00Z"
+  },
+  {
+    "id": "enterprise-whitelabel-expansion",
+    "title": "Enterprise Whitelabel & Franchise Expansion",
+    "description": "Exclusive strategies for landing multi-location franchises, corporate partners, and white-label agency partnerships.",
+    "difficulty": "Expert",
+    "requiredPlan": "ultimate",
+    "filename": "enterprise-whitelabel-expansion.pdf",
+    "contentType": "pdf",
+    "createdAt": "2026-03-01T10:00:00Z"
+  },
+  {
+    "id": "ai-automation-retainers",
+    "title": "Selling High-Margin AI Workflows & Bot Retainers",
+    "description": "Custom AI bot workflows, automated CRM syncs, and recurring monthly retention strategies for local service businesses.",
+    "difficulty": "Expert",
+    "requiredPlan": "ultimate",
+    "filename": "ai-automation-retainers.pdf",
+    "contentType": "pdf",
+    "createdAt": "2026-03-10T10:00:00Z"
+  }
+]
