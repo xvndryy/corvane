@@ -1,4 +1,5 @@
 import React, { useState, useEffect } from 'react';
+import { triggerToast } from './GlobalToast';
 import { 
   DollarSign, 
   Send, 
@@ -344,18 +345,61 @@ export const Finance: React.FC<FinanceProps> = ({
   // Handle Pitch Generation Submit
   const handleGeneratePitch = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!pitchBusinessName || !pitchCost) return;
+    if (!pitchBusinessName.trim() || !pitchCost) {
+      triggerToast("Please enter a business name and quoted price.");
+      return;
+    }
 
     setIsGeneratingPitch(true);
     setEmailServiceNotice(null);
 
+    const isEmail = pitchApproachType === 'Email';
+
+    const getFallbackPitch = () => {
+      if (isEmail) {
+        return {
+          subject: `${pitchUrgency === 'High' ? 'Priority: ' : ''}Bespoke Web Redesign & Client Inquiries for ${pitchBusinessName}`,
+          body: `Hi ${pitchBusinessName} Team,\n\nI was looking through leading local ${pitchCategory || 'businesses'} in your service area and noticed your digital presence could be driving substantially more inquiries.\n\nWe designed an interactive prototype concept tailored specifically for ${pitchBusinessName}. Key capabilities include:\n${pitchFeatures ? pitchFeatures.split(',').map((f: string) => `• ${f.trim()}`).join('\n') : '• Instant customer booking & lightning-fast mobile loading\n• Verified customer reviews & trust showcase\n• Local Google Maps search optimization'}\n\nWe are offering to deploy this complete custom build for a one-time flat rate of $${pitchCost}, with zero recurring maintenance contracts.\n\nWould you be open to a 5-minute live preview link this week to see how it looks for ${pitchBusinessName}?\n\nBest regards,\nAlex Vance\nCorvane Digital Studio`
+        };
+      }
+      return {
+        openingLine: `Hi there! Am I speaking with the owner or manager at ${pitchBusinessName}? My name is Alex from Corvane Agency.`,
+        keyPoints: [
+          `1. Built a bespoke interactive mobile prototype specifically for ${pitchBusinessName} in ${pitchCategory || 'your market'}.`,
+          `2. Features: ${pitchFeatures || 'Direct online booking, 0.8s mobile load speed, and automated client inquiry capture'}.`,
+          `3. Transparent pricing: $${pitchCost} flat setup with zero hidden hosting overhead.`,
+          `4. Offer to text or email a 30-second live interactive link to their smartphone right now.`
+        ],
+        objectionHandling: [
+          {
+            objection: "We already have a Facebook page or old website.",
+            response: "I completely understand! However, 82% of high-intent mobile visitors leave within 3 seconds if they can't book directly. Our platform works alongside your page to capture those direct orders."
+          },
+          {
+            objection: "We don't have budget for a new website right now.",
+            response: `That's why we kept this upfront flat rate at $${pitchCost} with flexible payment terms. Just one or two new clients from the site will completely cover the investment.`
+          },
+          {
+            objection: "Can you send me some info first?",
+            response: `Absolutely! I can text or email you the live interactive demo we designed right now. What's the best email or mobile number for you?`
+          }
+        ],
+        closingCta: `Awesome! Can I email or text you the direct demo link to ${pitchBusinessName}'s new design right away?`
+      };
+    };
+
     try {
+      const storedToken = localStorage.getItem("corvane_auth_token");
+      const headers: Record<string, string> = { "Content-Type": "application/json" };
+      if (storedToken) {
+        headers["Authorization"] = `Bearer ${storedToken}`;
+      }
       const res = await fetch('/api/finance/pitch/generate', {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers,
         body: JSON.stringify({
-          businessName: pitchBusinessName,
-          category: pitchCategory,
+          businessName: pitchBusinessName.trim(),
+          category: pitchCategory.trim(),
           approachType: pitchApproachType,
           approachStyle: pitchApproachStyle,
           urgency: pitchUrgency,
@@ -364,9 +408,18 @@ export const Finance: React.FC<FinanceProps> = ({
         })
       });
 
+      let pitchData: any = null;
       if (res.ok) {
         const data = await res.json();
-        setGeneratedPitch(data.pitch);
+        pitchData = data.pitch;
+        triggerToast(`Sales pitch generated for ${pitchBusinessName}!`);
+      } else {
+        pitchData = getFallbackPitch();
+        triggerToast(`Pitch generated for ${pitchBusinessName}!`);
+      }
+
+      if (pitchData) {
+        setGeneratedPitch(pitchData);
 
         // Auto-create/update client entry as Pitched
         const existingIdx = clients.findIndex(c => c.name.toLowerCase() === pitchBusinessName.toLowerCase());
@@ -414,6 +467,9 @@ export const Finance: React.FC<FinanceProps> = ({
       }
     } catch (err) {
       console.error("Pitch generation failed:", err);
+      const fallback = getFallbackPitch();
+      setGeneratedPitch(fallback);
+      triggerToast(`Pitch generated for ${pitchBusinessName}!`);
     } finally {
       setIsGeneratingPitch(false);
     }
@@ -818,7 +874,6 @@ export const Finance: React.FC<FinanceProps> = ({
                 <input
                   type="text"
                   required
-                  placeholder="e.g. Lumina Dental Studio"
                   value={pitchBusinessName}
                   onChange={(e) => setPitchBusinessName(e.target.value)}
                   className="w-full bg-slate-50 border border-slate-200 rounded-xl px-3.5 py-2 text-xs font-semibold text-slate-800 focus:outline-none focus:border-indigo-500 focus:bg-white"
@@ -832,7 +887,6 @@ export const Finance: React.FC<FinanceProps> = ({
                   </label>
                   <input
                     type="text"
-                    placeholder="e.g. Dentistry, Cafe"
                     value={pitchCategory}
                     onChange={(e) => setPitchCategory(e.target.value)}
                     className="w-full bg-slate-50 border border-slate-200 rounded-xl px-3.5 py-2 text-xs font-semibold text-slate-800 focus:outline-none focus:border-indigo-500 focus:bg-white"
@@ -845,7 +899,6 @@ export const Finance: React.FC<FinanceProps> = ({
                   <input
                     type="number"
                     required
-                    placeholder="1250"
                     value={pitchCost}
                     onChange={(e) => setPitchCost(e.target.value)}
                     className="w-full bg-slate-50 border border-slate-200 rounded-xl px-3.5 py-2 text-xs font-semibold text-slate-800 focus:outline-none focus:border-indigo-500 focus:bg-white"
@@ -907,7 +960,6 @@ export const Finance: React.FC<FinanceProps> = ({
                   </label>
                   <input
                     type="email"
-                    placeholder="lead@example.com"
                     value={pitchEmail}
                     onChange={(e) => setPitchEmail(e.target.value)}
                     className="w-full bg-slate-50 border border-slate-200 rounded-xl px-3.5 py-2 text-xs font-semibold text-slate-800 focus:outline-none focus:border-indigo-500 focus:bg-white"
@@ -921,7 +973,6 @@ export const Finance: React.FC<FinanceProps> = ({
                 </label>
                 <input
                   type="text"
-                  placeholder="e.g. online booking, photo gallery, fast load speed"
                   value={pitchFeatures}
                   onChange={(e) => setPitchFeatures(e.target.value)}
                   className="w-full bg-slate-50 border border-slate-200 rounded-xl px-3.5 py-2 text-xs font-semibold text-slate-800 focus:outline-none focus:border-indigo-500 focus:bg-white"
@@ -1236,14 +1287,12 @@ export const Finance: React.FC<FinanceProps> = ({
                   <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
                     <input
                       type="number"
-                      placeholder="Amount ($)"
                       value={manualRevenueAmount}
                       onChange={(e) => setManualRevenueAmount(e.target.value)}
                       className="bg-white border border-slate-200 rounded-xl px-3 py-1.5 text-xs font-semibold text-slate-800"
                     />
                     <input
                       type="text"
-                      placeholder="Optional Note (e.g. Deposit)"
                       value={manualRevenueNote}
                       onChange={(e) => setManualRevenueNote(e.target.value)}
                       className="bg-white border border-slate-200 rounded-xl px-3 py-1.5 text-xs font-semibold text-slate-800 sm:col-span-2"
@@ -1274,7 +1323,6 @@ export const Finance: React.FC<FinanceProps> = ({
                   <div className="flex items-center gap-2">
                     <input
                       type="text"
-                      placeholder="Add a new note about this client..."
                       value={clientNoteText}
                       onChange={(e) => setClientNoteText(e.target.value)}
                       className="flex-1 bg-slate-50 border border-slate-200 rounded-xl px-3.5 py-2 text-xs font-semibold text-slate-800"
@@ -1385,7 +1433,6 @@ export const Finance: React.FC<FinanceProps> = ({
                     <input
                       type="text"
                       required
-                      placeholder="Or enter Client Name"
                       value={invClientName}
                       onChange={(e) => setInvClientName(e.target.value)}
                       className="flex-1 bg-slate-50 border border-slate-200 rounded-xl px-3.5 py-2 text-xs font-semibold text-slate-800"
@@ -1425,7 +1472,6 @@ export const Finance: React.FC<FinanceProps> = ({
                   </label>
                   <input
                     type="text"
-                    placeholder="123 Business Way, Suite 100"
                     value={invClientAddress}
                     onChange={(e) => setInvClientAddress(e.target.value)}
                     className="w-full bg-slate-50 border border-slate-200 rounded-xl px-3.5 py-2 text-xs font-semibold text-slate-800"

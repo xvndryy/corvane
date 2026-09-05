@@ -21,7 +21,7 @@ export interface Guide {
   title: string;
   description: string;
   difficulty: 'Basics' | 'Intermediate' | 'Advanced' | 'Expert';
-  requiredPlan: 'plus' | 'ultimate';
+  requiredPlan: 'pro' | 'agency' | 'plus' | 'ultimate';
   filename: string;
   contentType: string;
   createdAt: string;
@@ -30,12 +30,75 @@ export interface Guide {
   lockReason?: string;
 }
 
+const DEFAULT_UNIVERSITY_GUIDES: Guide[] = [
+  {
+    id: "agency-foundations-legal",
+    title: "Agency Foundations & Legal Client Contracts",
+    description: "Essential groundwork for structuring your digital agency, setting up client agreements, and pricing service packages.",
+    difficulty: "Basics",
+    requiredPlan: "pro",
+    filename: "agency-foundations-legal.pdf",
+    contentType: "pdf",
+    createdAt: "2026-01-10T10:00:00Z"
+  },
+  {
+    id: "cold-outreach-mastery",
+    title: "High-Converting Cold Email & Outreach Scripts",
+    description: "Proven templates, subject lines, and multi-channel outreach workflows to land discovery calls with local business owners.",
+    difficulty: "Intermediate",
+    requiredPlan: "pro",
+    filename: "cold-outreach-mastery.pdf",
+    contentType: "pdf",
+    createdAt: "2026-01-15T10:00:00Z"
+  },
+  {
+    id: "closing-high-ticket-deals",
+    title: "Closing High-Ticket Web & Retainer Packages",
+    description: "How to structure proposals, present ROI scorecards, and close $3,000–$10,000 monthly retainer deals consistently.",
+    difficulty: "Intermediate",
+    requiredPlan: "pro",
+    filename: "closing-high-ticket-deals.pdf",
+    contentType: "pdf",
+    createdAt: "2026-02-01T10:00:00Z"
+  },
+  {
+    id: "agency-scaling-sops",
+    title: "Agency Scaling Systems & Team SOPs",
+    description: "Standard operating procedures, contractor hiring frameworks, and automated client onboarding pipelines.",
+    difficulty: "Advanced",
+    requiredPlan: "pro",
+    filename: "agency-scaling-sops.pdf",
+    contentType: "pdf",
+    createdAt: "2026-02-15T10:00:00Z"
+  },
+  {
+    id: "enterprise-whitelabel-expansion",
+    title: "Enterprise Whitelabel & Franchise Expansion",
+    description: "Exclusive strategies for landing multi-location franchises, corporate partners, and white-label agency partnerships.",
+    difficulty: "Expert",
+    requiredPlan: "agency",
+    filename: "enterprise-whitelabel-expansion.pdf",
+    contentType: "pdf",
+    createdAt: "2026-03-01T10:00:00Z"
+  },
+  {
+    id: "ai-automation-retainers",
+    title: "Selling High-Margin AI Workflows & Bot Retainers",
+    description: "Custom AI bot workflows, automated CRM syncs, and recurring monthly retention strategies for local service businesses.",
+    difficulty: "Expert",
+    requiredPlan: "agency",
+    filename: "ai-automation-retainers.pdf",
+    contentType: "pdf",
+    createdAt: "2026-03-10T10:00:00Z"
+  }
+];
+
 interface UniversityProps {
   userPlan?: string;
   onNavigateToSettings?: (section?: string) => void;
 }
 
-export default function University({ userPlan = 'plus', onNavigateToSettings }: UniversityProps) {
+export default function University({ userPlan = 'pro', onNavigateToSettings }: UniversityProps) {
   const [guides, setGuides] = useState<Guide[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
@@ -52,21 +115,66 @@ export default function University({ userPlan = 'plus', onNavigateToSettings }: 
   const [showUpgradeModal, setShowUpgradeModal] = useState<boolean>(false);
   const [upgradeModalMessage, setUpgradeModalMessage] = useState<string>('');
 
+  // Section level gate check
+  const normalizedPlan = userPlan.toLowerCase();
+  const isSectionLocked = normalizedPlan === 'free' || normalizedPlan === 'rookie';
+
+  const applyFallbackGuides = () => {
+    const isSectionUnlocked = normalizedPlan !== 'free' && normalizedPlan !== 'rookie';
+    const computed = DEFAULT_UNIVERSITY_GUIDES.map(guide => {
+      const req = (guide.requiredPlan || '').toLowerCase();
+      let locked = false;
+      let lockReason = '';
+
+      if (!isSectionUnlocked) {
+        locked = true;
+        lockReason = 'University requires Starter, Pro, or Agency plan';
+      } else if (normalizedPlan === 'starter' && (req === 'ultimate' || req === 'agency' || req === 'pro' || req === 'plus')) {
+        locked = true;
+        lockReason = 'Exclusive to Pro and Agency subscribers';
+      } else if ((req === 'ultimate' || req === 'agency') && normalizedPlan !== 'agency') {
+        locked = true;
+        lockReason = 'Exclusive to Agency plan subscribers';
+      }
+
+      return {
+        ...guide,
+        locked,
+        lockReason
+      };
+    });
+    setGuides(computed);
+  };
+
   const fetchGuides = async () => {
     try {
       setLoading(true);
       setError(null);
-      const res = await fetch('/api/university/guides');
-      if (!res.ok) {
-        throw new Error('Failed to load guide library');
+
+      const token = localStorage.getItem("corvane_auth_token") || localStorage.getItem("token") || "";
+      const headers: Record<string, string> = { "Accept": "application/json" };
+      if (token) headers["Authorization"] = `Bearer ${token}`;
+
+      const res = await fetch(`/api/university/guides?plan=${encodeURIComponent(userPlan)}`, {
+        headers
+      });
+
+      const contentType = res.headers.get("content-type") || "";
+      if (!res.ok || !contentType.includes("application/json")) {
+        console.warn("University API returned non-JSON or status " + res.status + ", loading resilient catalog.");
+        applyFallbackGuides();
+        return;
       }
+
       const data = await res.json();
-      if (data.guides) {
+      if (data && Array.isArray(data.guides) && data.guides.length > 0) {
         setGuides(data.guides);
+      } else {
+        applyFallbackGuides();
       }
     } catch (err: any) {
-      console.error('Error fetching university guides:', err);
-      setError(err.message || 'Failed to connect to Corvane University library.');
+      console.warn("Could not fetch remote guides, using catalog fallback:", err);
+      applyFallbackGuides();
     } finally {
       setLoading(false);
     }
@@ -75,10 +183,6 @@ export default function University({ userPlan = 'plus', onNavigateToSettings }: 
   useEffect(() => {
     fetchGuides();
   }, [userPlan]);
-
-  // Section level gate check
-  const normalizedPlan = userPlan.toLowerCase();
-  const isSectionLocked = normalizedPlan === 'free' || normalizedPlan === 'rookie';
 
   // Handle PDF Download
   const handleDownload = async (guide: Guide) => {
@@ -107,11 +211,24 @@ export default function University({ userPlan = 'plus', onNavigateToSettings }: 
 
     try {
       setDownloadingId(guide.id);
-      const response = await fetch(`/api/university/guides/${guide.id}/download`);
+      const token = localStorage.getItem("corvane_auth_token") || localStorage.getItem("token") || "";
+      const headers: Record<string, string> = {};
+      if (token) headers["Authorization"] = `Bearer ${token}`;
+
+      const response = await fetch(`/api/university/guides/${guide.id}/download`, {
+        headers
+      });
 
       if (response.status === 403) {
-        const errData = await response.json();
-        setUpgradeModalMessage(errData.error || 'Upgrade required to access this PDF guide.');
+        const contentType = response.headers.get("content-type") || "";
+        let errMsg = 'Upgrade required to access this PDF guide.';
+        if (contentType.includes("application/json")) {
+          try {
+            const errData = await response.json();
+            if (errData?.error) errMsg = errData.error;
+          } catch (e) {}
+        }
+        setUpgradeModalMessage(errMsg);
         setShowUpgradeModal(true);
         return;
       }
@@ -254,7 +371,7 @@ export default function University({ userPlan = 'plus', onNavigateToSettings }: 
             Corvane University is Locked
           </h2>
           <p className="text-sm text-slate-600 max-w-lg mx-auto leading-relaxed mb-6">
-            Access to our full agency growth library, cold outreach scripts, closing SOPs, and downloadable PDF frameworks is available exclusively for <strong className="text-slate-900">Plus</strong> and <strong className="text-slate-900">Ultimate</strong> plan members.
+            Access to our full agency growth library, cold outreach scripts, closing SOPs, and downloadable PDF frameworks is available exclusively for <strong className="text-slate-900">Pro</strong> and <strong className="text-slate-900">Agency</strong> plan members.
           </p>
           
           <div className="flex flex-col sm:flex-row items-center justify-center gap-3">
@@ -263,7 +380,7 @@ export default function University({ userPlan = 'plus', onNavigateToSettings }: 
               className="bg-gradient-to-r from-blue-600 via-indigo-600 to-purple-600 hover:from-blue-700 hover:to-purple-700 text-white font-bold text-sm px-6 py-3 rounded-xl shadow-md transition-all flex items-center gap-2 cursor-pointer"
             >
               <Sparkles className="w-4 h-4" />
-              Upgrade to Plus Plan
+              Upgrade to Pro Plan
             </button>
           </div>
 
@@ -280,10 +397,10 @@ export default function University({ userPlan = 'plus', onNavigateToSettings }: 
               <Search className="w-4 h-4 text-slate-400 absolute left-3.5 top-1/2 -translate-y-1/2" />
               <input
                 type="text"
-                placeholder="Search guides by title or keyword..."
+                aria-label="Search guides by title or keyword"
                 value={searchQuery}
                 onChange={(e) => setSearchQuery(e.target.value)}
-                className="w-full bg-slate-50 border border-slate-200 rounded-xl pl-10 pr-4 py-2 text-xs font-medium text-slate-900 placeholder:text-slate-400 focus:outline-none focus:bg-white focus:border-blue-500 transition-colors"
+                className="w-full bg-slate-50 border border-slate-200 rounded-xl pl-10 pr-4 py-2 text-xs font-medium text-slate-900 focus:outline-none focus:bg-white focus:border-blue-500 transition-colors"
               />
             </div>
 

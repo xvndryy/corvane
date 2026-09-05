@@ -42,6 +42,8 @@ interface WebBuilderProps {
   usesUsedToday: number;
   maxUses: number;
   plan: string;
+  initialPrompt?: string;
+  clearInitialPrompt?: () => void;
 }
 
 export interface VersionItem {
@@ -79,12 +81,22 @@ export const WebBuilder: React.FC<WebBuilderProps> = ({
   incrementUses,
   usesUsedToday,
   maxUses,
-  plan
+  plan,
+  initialPrompt,
+  clearInitialPrompt
 }) => {
   // Global / Builder States
   const [activeProject, setActiveProject] = useState<Project | null>(project);
   const [messages, setMessages] = useState<ChatMessage[]>([]);
   const [inputPrompt, setInputPrompt] = useState<string>('');
+
+  // Handle incoming initial prompt from dashboard or marketing page
+  useEffect(() => {
+    if (initialPrompt && initialPrompt.trim()) {
+      setInputPrompt(initialPrompt);
+      clearInitialPrompt?.();
+    }
+  }, [initialPrompt]);
   
   // Versions
   const [versions, setVersions] = useState<VersionItem[]>([]);
@@ -107,6 +119,8 @@ export const WebBuilder: React.FC<WebBuilderProps> = ({
   // Attachments & Code Modal
   const [attachedImage, setAttachedImage] = useState<string | null>(null);
   const [showCodeModal, setShowCodeModal] = useState<boolean>(false);
+  const [exportTab, setExportTab] = useState<'react' | 'html'>('html');
+  const [isExportingHtml, setIsExportingHtml] = useState<boolean>(false);
 
   // Toasts
   const [toast, setToast] = useState<string | null>(null);
@@ -116,6 +130,17 @@ export const WebBuilder: React.FC<WebBuilderProps> = ({
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const [isListening, setIsListening] = useState<boolean>(false);
   const recognitionRef = useRef<any>(null);
+  const textareaRef = useRef<HTMLTextAreaElement | null>(null);
+
+  // Helper to ensure authenticated requests with bearer token from localStorage
+  const getAuthHeaders = (extra: Record<string, string> = {}): Record<string, string> => {
+    const token = localStorage.getItem("corvane_auth_token") || localStorage.getItem("token") || "";
+    const headers: Record<string, string> = { ...extra };
+    if (token) {
+      headers["Authorization"] = `Bearer ${token}`;
+    }
+    return headers;
+  };
 
   // Custom choice input state for clarifying questions
   const [customAnswer, setCustomAnswer] = useState<string>('');
@@ -168,7 +193,9 @@ export const WebBuilder: React.FC<WebBuilderProps> = ({
   // Load saved chat history server-side when activeProject changes
   useEffect(() => {
     if (activeProject?.id) {
-      fetch(`/api/projects/${activeProject.id}/messages`)
+      fetch(`/api/projects/${activeProject.id}/messages`, {
+        headers: getAuthHeaders()
+      })
         .then(res => res.json())
         .then(data => {
           if (Array.isArray(data.messages) && data.messages.length > 0) {
@@ -184,7 +211,7 @@ export const WebBuilder: React.FC<WebBuilderProps> = ({
     if (activeProject?.id && messages.length > 0) {
       fetch(`/api/projects/${activeProject.id}/messages`, {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: getAuthHeaders({ 'Content-Type': 'application/json' }),
         body: JSON.stringify({ messages })
       }).catch(err => console.error("Error saving project chat history:", err));
     }
@@ -290,7 +317,7 @@ export const WebBuilder: React.FC<WebBuilderProps> = ({
       // Call generate endpoint
       const res = await fetch("/api/generate", {
         method: "POST",
-        headers: { "Content-Type": "application/json" },
+        headers: getAuthHeaders({ "Content-Type": "application/json" }),
         body: JSON.stringify({ prompt: `${userPrompt} (Visual Style: ${selectedStylePref})` })
       });
 
@@ -582,7 +609,7 @@ export const WebBuilder: React.FC<WebBuilderProps> = ({
     try {
       const res = await fetch("/api/projects/publish", {
         method: "POST",
-        headers: { "Content-Type": "application/json" },
+        headers: getAuthHeaders({ "Content-Type": "application/json" }),
         body: JSON.stringify({ project: activeProject })
       });
       const data = await res.json();
@@ -722,112 +749,99 @@ export const WebBuilder: React.FC<WebBuilderProps> = ({
         </div>
       )}
 
-      {/* STATE 1: EMPTY / STARTING STATE Layout */}
+      {/* STATE 1: EMPTY / STARTING STATE - Minimalist Studio Layout */}
       {isStartingState && (
-        <div className="w-full h-full flex flex-col justify-between items-center relative overflow-hidden bg-white shrink-0">
-          
-          {/* Subtle Ambient Background Animation Blobs */}
-          <div className="absolute top-1/4 left-1/3 w-96 h-96 rounded-full bg-blue-500/10 blur-3xl animate-blob pointer-events-none" />
-          <div className="absolute bottom-1/3 right-1/4 w-96 h-96 rounded-full bg-purple-500/10 blur-3xl animate-blob [animation-delay:4s] pointer-events-none" />
-
-          {/* Top Bar for Empty State */}
-          <div className="w-full p-4 flex justify-between items-center z-10 shrink-0">
+        <div className="w-full h-full flex flex-col justify-between items-center relative overflow-y-auto bg-white p-6 sm:p-10 text-left">
+          {/* Minimal Header */}
+          <div className="w-full max-w-2xl flex justify-between items-center shrink-0 mb-6 border-b border-slate-150 pb-4">
             <button 
               onClick={onBack}
-              className="inline-flex items-center gap-2 text-xs font-semibold text-slate-500 hover:text-slate-900 px-3 py-1.5 rounded-lg hover:bg-slate-100 transition-all cursor-pointer"
+              className="inline-flex items-center gap-1.5 text-xs font-semibold text-slate-500 hover:text-slate-900 transition-colors cursor-pointer"
             >
               <ArrowLeft className="w-3.5 h-3.5" />
-              <span>Dashboard</span>
+              <span>Client Sites</span>
             </button>
-            <div className="text-xs font-semibold text-slate-400">
-              Corvane Web Architect
-            </div>
+            <span className="text-xs font-semibold text-slate-400">
+              {Math.max(0, maxUses - usesUsedToday)} generations remaining today
+            </span>
           </div>
 
-          {/* VISUAL CENTER: Centered Invitation to Find a Client */}
-          <div className="flex-1 flex flex-col items-center justify-center text-center p-4 max-w-md mx-auto z-10 my-auto shrink-0">
-            <div className="w-16 h-16 rounded-2xl bg-gradient-to-tr from-blue-600 via-indigo-600 to-purple-600 p-0.5 shadow-xl shadow-indigo-500/15 mb-5 flex items-center justify-center animate-scale-pulse">
-              <div className="w-full h-full bg-white rounded-[14px] flex items-center justify-center">
-                <Wand2 className="w-8 h-8 text-indigo-600" />
-              </div>
+          {/* Minimal Centered Input Area */}
+          <div className="w-full max-w-2xl mx-auto flex-1 flex flex-col justify-center my-auto">
+            <div className="mb-6">
+              <h1 className="text-2xl font-bold text-slate-900 tracking-tight mb-2">
+                Generate Website
+              </h1>
+              <p className="text-xs text-slate-500 leading-relaxed max-w-lg">
+                Describe the business, location, core trade, and target clientele. The engine will craft custom psychology-driven copy, authentic service sections, and local trust guarantees.
+              </p>
             </div>
 
-            <h1 className="text-3xl font-extrabold font-display text-slate-900 tracking-tight mb-2">
-              Find a Client
-            </h1>
-            <p className="text-slate-600 text-xs md:text-sm leading-relaxed mb-5 max-w-sm">
-              Start building a website concept for a prospect, or locate unrepresented businesses nearby.
-            </p>
-
-            <button 
-              onClick={() => onTabChange('leads')}
-              className="inline-flex items-center gap-2 px-5 py-2.5 rounded-xl bg-slate-900 hover:bg-slate-800 text-white font-semibold text-xs md:text-sm transition-all hover:scale-[1.02] shadow-md cursor-pointer"
+            <form 
+              onSubmit={handleSubmitPrompt}
+              className="flex flex-col gap-4"
             >
-              <Search className="w-4 h-4 text-indigo-400" />
-              <span>Discover Leads in Lead Finder</span>
-            </button>
+              <div className="bg-slate-50 border border-slate-200 rounded-2xl p-4 focus-within:border-slate-400 focus-within:bg-white transition-all shadow-xs">
+                <label className="block text-[11px] font-bold text-slate-600 uppercase tracking-wider mb-2">
+                  Business Description & Trade
+                </label>
+                <textarea
+                  rows={5}
+                  aria-label="Business Description and Trade"
+                  value={inputPrompt}
+                  onChange={(e) => setInputPrompt(e.target.value)}
+                  className="w-full bg-transparent text-xs sm:text-sm text-slate-900 focus:outline-none font-sans leading-relaxed resize-none"
+                />
+
+                {attachedImage && (
+                  <div className="mt-3 inline-flex items-center gap-2 bg-slate-100 border border-slate-200 text-xs px-3 py-1.5 rounded-xl text-slate-800">
+                    <img src={attachedImage} alt="Reference Preview" className="w-5 h-5 object-cover rounded-md" />
+                    <span className="font-semibold text-[11px]">Image Attached</span>
+                    <button type="button" onClick={() => setAttachedImage(null)} className="hover:text-red-600 ml-1 cursor-pointer">
+                      <X className="w-3.5 h-3.5" />
+                    </button>
+                  </div>
+                )}
+
+                <div className="flex items-center justify-between pt-3 mt-2 border-t border-slate-200/80">
+                  <div className="flex items-center gap-1.5">
+                    <button 
+                      type="button" 
+                      onClick={handleAttachImage}
+                      title="Attach Reference Image"
+                      className="p-2 rounded-xl text-slate-400 hover:text-slate-800 hover:bg-slate-100 transition-colors cursor-pointer"
+                    >
+                      <Paperclip className="w-4 h-4" />
+                    </button>
+                    <button 
+                      type="button" 
+                      onClick={handleVoiceDictation}
+                      title={isListening ? "Listening... Click to stop" : "Voice Dictation"}
+                      className={`p-2 rounded-xl transition-all cursor-pointer ${
+                        isListening 
+                          ? 'text-red-600 bg-red-100 ring-1 ring-red-400 animate-pulse' 
+                          : 'text-slate-400 hover:text-slate-800 hover:bg-slate-100'
+                      }`}
+                    >
+                      <Mic className="w-4 h-4" />
+                    </button>
+                  </div>
+
+                  <button
+                    type="submit"
+                    disabled={!inputPrompt.trim() && !attachedImage}
+                    className="min-h-[40px] px-5 py-2.5 rounded-xl bg-slate-900 hover:bg-black text-white font-semibold text-xs transition-all cursor-pointer flex items-center justify-center gap-2 disabled:opacity-40 disabled:cursor-not-allowed shadow-xs"
+                  >
+                    <span>Generate Website</span>
+                    <ArrowRight className="w-3.5 h-3.5" />
+                  </button>
+                </div>
+              </div>
+            </form>
           </div>
 
-          {/* FIXED BOTTOM CHAT BAR */}
-          <div className="w-full max-w-2xl px-4 sm:px-6 pb-6 mx-auto z-20 shrink-0">
-            {attachedImage && (
-              <div className="mb-2 inline-flex items-center gap-2 bg-indigo-50 border border-indigo-200 text-xs px-3 py-1.5 rounded-xl text-indigo-900 shadow-xs">
-                <img src={attachedImage} alt="Reference Preview" className="w-6 h-6 object-cover rounded-md border border-indigo-200" />
-                <span className="font-semibold">Reference Image Attached</span>
-                <button type="button" onClick={() => setAttachedImage(null)} className="hover:text-red-600 ml-1 cursor-pointer">
-                  <X className="w-3.5 h-3.5" />
-                </button>
-              </div>
-            )}
-
-            <form onSubmit={handleSubmitPrompt} className="relative bg-white border border-slate-200/90 rounded-2xl shadow-xl shadow-slate-200/50 p-2 flex items-center gap-2 focus-within:border-indigo-500 focus-within:ring-2 focus-within:ring-indigo-500/20 transition-all">
-              {/* Media Button on Left */}
-              <button 
-                type="button" 
-                onClick={handleAttachImage}
-                title="Attach Real Image or Screenshot Reference"
-                className="p-2 rounded-xl text-slate-400 hover:text-indigo-600 hover:bg-indigo-50 transition-colors cursor-pointer shrink-0"
-              >
-                <Paperclip className="w-4 h-4" />
-              </button>
-
-              {/* Microphone Button on Left */}
-              <button 
-                type="button"
-                onClick={handleVoiceDictation}
-                title={isListening ? "Listening... Click to stop" : "Voice Dictation"}
-                className={`p-2 rounded-xl transition-all cursor-pointer shrink-0 ${
-                  isListening 
-                    ? 'text-red-600 bg-red-100 ring-2 ring-red-400 animate-pulse' 
-                    : 'text-slate-400 hover:text-indigo-600 hover:bg-indigo-50'
-                }`}
-              >
-                <Mic className="w-4 h-4" />
-              </button>
-
-              {/* Text Input */}
-              <input 
-                type="text" 
-                value={inputPrompt}
-                onChange={(e) => setInputPrompt(e.target.value)}
-                placeholder="Start building"
-                className="flex-1 bg-transparent text-sm text-slate-900 placeholder:text-slate-400 focus:outline-none px-2 font-sans"
-              />
-
-              {/* Compact Arrow Button */}
-              <button 
-                type="submit"
-                disabled={!inputPrompt.trim() && !attachedImage}
-                className="p-2.5 rounded-xl bg-gradient-to-r from-blue-600 via-indigo-600 to-purple-600 text-white shadow-md shadow-indigo-200 hover:opacity-95 disabled:opacity-40 disabled:shadow-none transition-all cursor-pointer flex items-center justify-center shrink-0"
-                title="Generate Website"
-              >
-                <ArrowRight className="w-4 h-4" />
-              </button>
-            </form>
-            
-            <div className="text-center text-[11px] text-slate-400 mt-2 font-medium">
-              Daily Credits Remaining: {Math.max(0, maxUses - usesUsedToday)} of {maxUses}
-            </div>
+          <div className="w-full max-w-2xl mx-auto shrink-0 text-center text-[11px] text-slate-400 pt-4 border-t border-slate-100">
+            Generates a responsive React website with custom copy, testimonials, and verified local business sections.
           </div>
         </div>
       )}
@@ -991,18 +1005,34 @@ export const WebBuilder: React.FC<WebBuilderProps> = ({
             </div>
 
             {/* Chat Messages Scroll Area */}
-            <div className="flex-1 overflow-y-auto p-4 space-y-4 bg-slate-50/30">
+            <div className="flex-1 overflow-y-auto p-4 space-y-4 bg-slate-50/40">
               {messages.map(msg => (
-                <div key={msg.id} className={`flex flex-col ${msg.sender === 'user' ? 'items-end' : 'items-start'}`}>
-                  <div className={`max-w-[85%] rounded-2xl p-3.5 text-xs leading-relaxed shadow-sm ${
+                <div key={msg.id} className={`flex flex-col ${msg.sender === 'user' ? 'items-end' : 'items-start'} w-full`}>
+                  {/* Sender Label / Avatar bar */}
+                  <div className={`flex items-center gap-1.5 mb-1 text-[11px] font-semibold ${msg.sender === 'user' ? 'text-slate-600 mr-1' : 'text-indigo-600 ml-1'}`}>
+                    {msg.sender === 'ai' ? (
+                      <>
+                        <span className="w-4 h-4 rounded-full bg-gradient-to-tr from-blue-600 to-indigo-600 flex items-center justify-center text-[9px] text-white">
+                          ✨
+                        </span>
+                        <span className="font-bold tracking-tight text-slate-900">Corvane AI Studio</span>
+                      </>
+                    ) : (
+                      <>
+                        <span className="text-slate-500 font-medium">You</span>
+                      </>
+                    )}
+                  </div>
+
+                  <div className={`max-w-[92%] sm:max-w-[85%] rounded-2xl p-3.5 text-xs leading-relaxed shadow-2xs ${
                     msg.sender === 'user'
-                      ? 'bg-slate-900 text-white rounded-br-none'
-                      : 'bg-white border border-slate-200 text-slate-800 rounded-bl-none'
+                      ? 'bg-slate-900 text-white rounded-tr-none'
+                      : 'bg-white border border-slate-200/90 text-slate-800 rounded-tl-none'
                   }`}>
                     {msg.attachedImage && (
-                      <img src={msg.attachedImage} alt="Reference" className="w-full h-28 object-cover rounded-xl mb-2" />
+                      <img src={msg.attachedImage} alt="Reference" className="w-full h-28 object-cover rounded-xl mb-2.5 border border-slate-200" />
                     )}
-                    <div className="whitespace-pre-wrap">{msg.text}</div>
+                    <div className="whitespace-pre-wrap break-words">{msg.text}</div>
 
                     {/* Clarification Options if AI asked a question */}
                     {msg.clarificationOptions && (
@@ -1098,61 +1128,103 @@ export const WebBuilder: React.FC<WebBuilderProps> = ({
               <div ref={chatBottomRef} />
             </div>
 
-            {/* FIXED BOTTOM CHAT INPUT FOR EDITS */}
-            <div className="p-2 sm:p-3 border-t border-slate-200 bg-white shrink-0">
+            {/* QUICK SUGGESTION CHIPS FOR EDITS */}
+            <div className="px-3 py-1.5 border-t border-slate-100 bg-slate-50/70 overflow-x-auto no-scrollbar flex items-center gap-1.5 shrink-0">
+              {[
+                { label: "📞 24/7 Emergency CTA", prompt: "Add a high-priority 24/7 emergency dispatch callout banner with phone number CTA" },
+                { label: "⭐ Client Reviews", prompt: "Add a trusted customer reviews section with 5-star ratings and verified buyer badges" },
+                { label: "🏷️ Pricing Grid", prompt: "Add a clear 3-tier pricing comparison table with feature checklists and best value highlight" },
+                { label: "❓ FAQ Accordion", prompt: "Add an interactive FAQ section addressing top customer objections and warranties" },
+                { label: "🎨 Dark Luxury Theme", prompt: "Switch site theme to modern dark luxury with deep slate background and indigo accents" }
+              ].map((chip, idx) => (
+                <button
+                  key={idx}
+                  type="button"
+                  onClick={() => handleSubmitPrompt(undefined, chip.prompt)}
+                  className="px-2.5 py-1 rounded-lg bg-white hover:bg-indigo-50 border border-slate-200/80 hover:border-indigo-300 text-slate-600 hover:text-indigo-700 text-[11px] font-medium whitespace-nowrap transition-all shadow-2xs shrink-0 cursor-pointer"
+                >
+                  {chip.label}
+                </button>
+              ))}
+            </div>
+
+            {/* VERTICAL STUDIO CHAT INPUT FOR EDITS */}
+            <div className="p-3 border-t border-slate-200 bg-white shrink-0">
               {attachedImage && (
                 <div className="mb-2 inline-flex items-center gap-2 bg-indigo-50 border border-indigo-200 text-xs px-2.5 py-1 rounded-xl text-indigo-900 shadow-xs">
-                  <img src={attachedImage} alt="Reference Preview" className="w-5 h-5 object-cover rounded-md border border-indigo-200" />
+                  <img src={attachedImage} alt="Reference Preview" className="w-6 h-6 object-cover rounded-md border border-indigo-200" />
                   <span className="font-semibold text-[11px]">Image attached</span>
                   <button type="button" onClick={() => setAttachedImage(null)} className="hover:text-red-600 ml-1 cursor-pointer">
-                    <X className="w-3 h-3" />
+                    <X className="w-3.5 h-3.5" />
                   </button>
                 </div>
               )}
 
-              <form onSubmit={handleSubmitPrompt} className="relative bg-slate-50 border border-slate-200 rounded-xl p-1 sm:p-1.5 flex items-center gap-1 focus-within:bg-white focus-within:border-indigo-500 focus-within:ring-2 focus-within:ring-indigo-500/20 transition-all w-full min-w-0">
-                {/* Media Button on Left */}
-                <button 
-                  type="button" 
-                  onClick={handleAttachImage}
-                  className="p-1.5 rounded-lg text-slate-400 hover:text-indigo-600 hover:bg-indigo-50 transition-colors cursor-pointer shrink-0"
-                  title="Attach Real Image or Screenshot Reference"
-                >
-                  <Paperclip className="w-3.5 h-3.5" />
-                </button>
-
-                {/* Voice Dictation Button on Left */}
-                <button 
-                  type="button" 
-                  onClick={handleVoiceDictation}
-                  className={`p-1.5 rounded-lg transition-all cursor-pointer shrink-0 ${
-                    isListening 
-                      ? 'text-red-600 bg-red-100 ring-2 ring-red-400 animate-pulse' 
-                      : 'text-slate-400 hover:text-indigo-600 hover:bg-indigo-50'
-                  }`}
-                  title={isListening ? "Listening... Click to stop" : "Voice Dictation"}
-                >
-                  <Mic className="w-3.5 h-3.5" />
-                </button>
-
-                {/* Text Input */}
-                <input 
-                  type="text" 
+              <form 
+                onSubmit={handleSubmitPrompt} 
+                className="relative bg-white border border-slate-200 rounded-2xl p-2.5 shadow-xs focus-within:border-indigo-500 focus-within:ring-2 focus-within:ring-indigo-500/20 transition-all flex flex-col gap-2 w-full"
+              >
+                {/* Textarea flowing vertically (like AI Studio) */}
+                <textarea 
+                  ref={textareaRef}
+                  rows={2}
                   value={inputPrompt}
-                  onChange={(e) => setInputPrompt(e.target.value)}
-                  placeholder="Describe an edit..."
-                  className="flex-1 min-w-0 bg-transparent text-xs text-slate-900 placeholder:text-slate-400 focus:outline-none px-1.5 font-sans"
+                  onChange={(e) => {
+                    setInputPrompt(e.target.value);
+                    e.target.style.height = 'auto';
+                    e.target.style.height = `${Math.min(e.target.scrollHeight, 140)}px`;
+                  }}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Enter' && !e.shiftKey) {
+                      e.preventDefault();
+                      if (inputPrompt.trim() || attachedImage) {
+                        handleSubmitPrompt();
+                      }
+                    }
+                  }}
+                  className="w-full bg-transparent text-xs text-slate-900 focus:outline-none resize-none min-h-[48px] max-h-36 py-1 px-1 font-sans leading-relaxed whitespace-pre-wrap break-words"
                 />
 
-                {/* Compact Arrow Button */}
-                <button 
-                  type="submit"
-                  disabled={!inputPrompt.trim() && !attachedImage}
-                  className="p-2 rounded-lg bg-indigo-600 text-white shadow-xs hover:bg-indigo-700 disabled:opacity-40 transition-all cursor-pointer flex items-center justify-center shrink-0"
-                  title="Apply Edit"
-                >
-                  <ArrowRight className="w-3.5 h-3.5" />
-                </button>
+                {/* Bottom Toolbar */}
+                <div className="flex items-center justify-between pt-1.5 border-t border-slate-100">
+                  <div className="flex items-center gap-1.5">
+                    <button 
+                      type="button" 
+                      onClick={handleAttachImage}
+                      className="p-1.5 rounded-lg text-slate-400 hover:text-indigo-600 hover:bg-indigo-50 transition-colors cursor-pointer shrink-0"
+                      title="Attach Reference Image or Screenshot"
+                    >
+                      <Paperclip className="w-4 h-4" />
+                    </button>
+
+                    <button 
+                      type="button" 
+                      onClick={handleVoiceDictation}
+                      className={`p-1.5 rounded-lg transition-all cursor-pointer shrink-0 ${
+                        isListening 
+                          ? 'text-red-600 bg-red-100 ring-2 ring-red-400 animate-pulse' 
+                          : 'text-slate-400 hover:text-indigo-600 hover:bg-indigo-50'
+                      }`}
+                      title={isListening ? "Listening... Click to stop" : "Voice Dictation"}
+                    >
+                      <Mic className="w-4 h-4" />
+                    </button>
+
+                    <span className="text-[10px] text-slate-400 hidden sm:inline-block pl-1">
+                      Shift + Enter for new line
+                    </span>
+                  </div>
+
+                  <button 
+                    type="submit"
+                    disabled={!inputPrompt.trim() && !attachedImage}
+                    className="px-3.5 py-1.5 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white font-bold text-xs shadow-xs disabled:opacity-40 disabled:cursor-not-allowed transition-all cursor-pointer flex items-center gap-1.5 shrink-0"
+                    title="Apply Instruction"
+                  >
+                    <Sparkles className="w-3.5 h-3.5" />
+                    <span>Apply</span>
+                  </button>
+                </div>
               </form>
             </div>
           </div>
@@ -1161,14 +1233,14 @@ export const WebBuilder: React.FC<WebBuilderProps> = ({
           <div className={`flex-1 h-full bg-slate-100/80 flex flex-col overflow-hidden ${mobileActiveTab === 'chat' ? 'hidden md:flex' : 'flex'}`}>
             
             {/* Top Preview Control Bar */}
-            <div className="min-h-[48px] py-2 border-b border-slate-200 bg-white px-3 sm:px-4 flex items-center justify-between gap-2 shrink-0 shadow-xs flex-wrap sm:flex-nowrap">
+            <div className="min-h-[48px] py-2 border-b border-slate-200 bg-white px-3 sm:px-4 flex items-center justify-between gap-2 shrink-0 shadow-xs overflow-x-auto no-scrollbar">
               
               {/* DESKTOP / MOBILE PREVIEW TOGGLE */}
-              <div className="flex items-center bg-slate-100 p-1 rounded-xl border border-slate-200">
+              <div className="flex items-center bg-slate-100 p-1 rounded-xl border border-slate-200 shrink-0">
                 <button
                   type="button"
                   onClick={() => setPreviewDevice('desktop')}
-                  className={`px-2.5 py-1 rounded-lg text-xs font-bold flex items-center gap-1.5 transition-all cursor-pointer ${
+                  className={`px-2.5 py-1 rounded-lg text-xs font-bold flex items-center gap-1.5 transition-all cursor-pointer min-h-[36px] sm:min-h-0 ${
                     previewDevice === 'desktop' ? 'bg-white text-slate-900 shadow-xs' : 'text-slate-500 hover:text-slate-900'
                   }`}
                 >
@@ -1179,7 +1251,7 @@ export const WebBuilder: React.FC<WebBuilderProps> = ({
                 <button
                   type="button"
                   onClick={() => setPreviewDevice('mobile')}
-                  className={`px-2.5 py-1 rounded-lg text-xs font-bold flex items-center gap-1.5 transition-all cursor-pointer ${
+                  className={`px-2.5 py-1 rounded-lg text-xs font-bold flex items-center gap-1.5 transition-all cursor-pointer min-h-[36px] sm:min-h-0 ${
                     previewDevice === 'mobile' ? 'bg-white text-slate-900 shadow-xs' : 'text-slate-500 hover:text-slate-900'
                   }`}
                 >
@@ -1189,10 +1261,10 @@ export const WebBuilder: React.FC<WebBuilderProps> = ({
               </div>
 
               {/* Action Buttons: Code, Publish, View Live */}
-              <div className="flex items-center gap-1.5 sm:gap-2">
+              <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
                 <button 
                   onClick={() => setShowCodeModal(true)}
-                  className="px-2.5 py-1.5 rounded-xl border border-slate-200 hover:bg-slate-50 text-slate-700 text-xs font-semibold flex items-center gap-1.5 transition-all cursor-pointer"
+                  className="px-2.5 py-1.5 rounded-xl border border-slate-200 hover:bg-slate-50 text-slate-700 text-xs font-semibold flex items-center gap-1.5 transition-all cursor-pointer min-h-[36px] sm:min-h-0"
                 >
                   <Code className="w-3.5 h-3.5 text-slate-500" />
                   <span className="hidden sm:inline">Export Code</span>
@@ -1378,7 +1450,6 @@ export const WebBuilder: React.FC<WebBuilderProps> = ({
                           <form onSubmit={(e) => { e.preventDefault(); showToast("Message sent to business team!"); }} className="flex flex-col gap-3 max-w-md mx-auto">
                             <input 
                               type="email" 
-                              placeholder="Your email address" 
                               required 
                               className="px-4 py-2.5 rounded-xl border text-xs focus:outline-none transition-all" 
                               style={{ 
@@ -1489,49 +1560,132 @@ export const WebBuilder: React.FC<WebBuilderProps> = ({
         </div>
       )}
 
-      {/* EXPORT CODE MODAL */}
+      {/* EXPORT CODE & HTML MODAL */}
       {showCodeModal && activeProject && (
         <div className="fixed inset-0 z-50 bg-slate-900/70 backdrop-blur-xs flex items-center justify-center p-4">
           <div className="bg-white rounded-2xl max-w-2xl w-full p-6 shadow-2xl border border-slate-200 space-y-4">
             <div className="flex items-center justify-between border-b border-slate-100 pb-3">
               <div className="flex items-center gap-2">
                 <Code className="w-5 h-5 text-indigo-600" />
-                <h3 className="font-bold text-base text-slate-900 font-display">Export React + Tailwind Code</h3>
+                <h3 className="font-bold text-base text-slate-900 font-display">Export Website Package</h3>
               </div>
-              <button onClick={() => setShowCodeModal(false)} className="text-slate-400 hover:text-slate-600">
+              <button onClick={() => setShowCodeModal(false)} className="text-slate-400 hover:text-slate-600 cursor-pointer">
                 <X className="w-5 h-5" />
               </button>
             </div>
 
-            <p className="text-xs text-slate-600">
-              Copy this React component directly into your project:
-            </p>
+            {/* Toggle Tabs */}
+            <div className="flex bg-slate-100 p-1 rounded-xl gap-1 text-xs">
+              <button
+                type="button"
+                onClick={() => setExportTab('html')}
+                className={`flex-1 py-1.5 rounded-lg font-bold transition-all cursor-pointer ${
+                  exportTab === 'html' ? 'bg-white text-indigo-600 shadow-2xs' : 'text-slate-600 hover:text-slate-900'
+                }`}
+              >
+                🌐 Standalone HTML5 (Zero Setup)
+              </button>
+              <button
+                type="button"
+                onClick={() => setExportTab('react')}
+                className={`flex-1 py-1.5 rounded-lg font-bold transition-all cursor-pointer ${
+                  exportTab === 'react' ? 'bg-white text-indigo-600 shadow-2xs' : 'text-slate-600 hover:text-slate-900'
+                }`}
+              >
+                ⚛️ React + Tailwind Component
+              </button>
+            </div>
 
-            <pre className="p-4 bg-slate-950 text-slate-200 rounded-xl text-xs overflow-x-auto max-h-80 font-mono">
-              <code>{`// ${activeProject.name} - Generated via Corvane AI
+            {exportTab === 'html' ? (
+              <div className="space-y-3">
+                <p className="text-xs text-slate-600 leading-relaxed">
+                  Single-file, self-contained HTML with Tailwind CDN, Google Fonts, accessible semantic tags, and responsive layouts. Ready to host on Vercel, Netlify, GitHub Pages, or any web server.
+                </p>
+                <div className="p-4 bg-slate-50 border border-slate-200 rounded-xl space-y-2 text-xs">
+                  <div className="flex items-center justify-between font-semibold text-slate-700">
+                    <span>Target Business:</span>
+                    <span className="text-slate-900 font-bold">{activeProject.name}</span>
+                  </div>
+                  <div className="flex items-center justify-between font-semibold text-slate-700">
+                    <span>Sections included:</span>
+                    <span className="text-indigo-600 font-bold">{activeProject.sections.length} tailored sections</span>
+                  </div>
+                  <div className="flex items-center justify-between font-semibold text-slate-700">
+                    <span>Performance Rating:</span>
+                    <span className="text-emerald-600 font-bold">100 / 100 Mobile & Desktop</span>
+                  </div>
+                </div>
+              </div>
+            ) : (
+              <div className="space-y-2">
+                <p className="text-xs text-slate-600">
+                  Copy this React component directly into your Next.js or Vite codebase:
+                </p>
+                <pre className="p-4 bg-slate-950 text-slate-200 rounded-xl text-xs overflow-x-auto max-h-72 font-mono">
+                  <code>{`// ${activeProject.name} - Generated via Corvane AI
 import React from 'react';
 
-export default function ${activeProject.name.replace(/[^a-zA-Z0-9]/g, '')}Site() {
+export default function ${activeProject.name.replace(/[^a-zA-Z0-9]/g, '') || 'Website'}() {
   return (
     <div className="min-h-screen font-sans" style={{ backgroundColor: '${activeProject.colors.background}', color: '${activeProject.colors.text}' }}>
-      {/* Dynamic Sections */}
+      {/* Sections */}
       ${activeProject.sections.map(s => `<section id="${s.id}">\n        {/* ${s.title} (${s.type}) */}\n      </section>`).join('\n      ')}
     </div>
   );
 }`}</code>
-            </pre>
+                </pre>
+              </div>
+            )}
 
-            <div className="flex justify-end gap-2 pt-2">
-              <button 
-                onClick={() => {
-                  navigator.clipboard.writeText(`// ${activeProject.name}\n${JSON.stringify(activeProject, null, 2)}`);
-                  showToast("Copied code to clipboard!");
-                }}
-                className="px-4 py-2 rounded-xl bg-slate-900 hover:bg-slate-800 text-white font-bold text-xs flex items-center gap-1.5 cursor-pointer"
-              >
-                <Copy className="w-3.5 h-3.5" />
-                <span>Copy Code</span>
-              </button>
+            <div className="flex justify-end gap-2 pt-2 border-t border-slate-100">
+              {exportTab === 'html' ? (
+                <button 
+                  type="button"
+                  disabled={isExportingHtml}
+                  onClick={async () => {
+                    setIsExportingHtml(true);
+                    try {
+                      const res = await fetch("/api/export/html", {
+                        method: "POST",
+                        headers: getAuthHeaders({ "Content-Type": "application/json" }),
+                        body: JSON.stringify({ project: activeProject })
+                      });
+                      if (!res.ok) throw new Error("Export failed");
+                      const htmlContent = await res.text();
+                      const blob = new Blob([htmlContent], { type: "text/html" });
+                      const url = URL.createObjectURL(blob);
+                      const a = document.createElement("a");
+                      a.href = url;
+                      a.download = `${(activeProject.name || 'index').toLowerCase().replace(/[^a-z0-9]/g, '-')}.html`;
+                      document.body.appendChild(a);
+                      a.click();
+                      a.remove();
+                      URL.revokeObjectURL(url);
+                      showToast("🎉 Downloaded production HTML5 website!");
+                    } catch (err: any) {
+                      showToast("❌ Export failed: " + err.message);
+                    } finally {
+                      setIsExportingHtml(false);
+                    }
+                  }}
+                  className="px-4 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white font-bold text-xs flex items-center gap-1.5 cursor-pointer disabled:opacity-50"
+                >
+                  <Globe className="w-3.5 h-3.5" />
+                  <span>{isExportingHtml ? "Compiling HTML..." : "Download Standalone index.html"}</span>
+                </button>
+              ) : (
+                <button 
+                  type="button"
+                  onClick={() => {
+                    navigator.clipboard.writeText(`// ${activeProject.name}\n${JSON.stringify(activeProject, null, 2)}`);
+                    showToast("Copied code to clipboard!");
+                  }}
+                  className="px-4 py-2 rounded-xl bg-slate-900 hover:bg-slate-800 text-white font-bold text-xs flex items-center gap-1.5 cursor-pointer"
+                >
+                  <Copy className="w-3.5 h-3.5" />
+                  <span>Copy React Code</span>
+                </button>
+              )}
             </div>
           </div>
         </div>

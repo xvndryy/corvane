@@ -47,7 +47,7 @@ interface ProjectBuilderProps {
   project: Project;
   onBack: () => void;
   onUpdateProject: (updated: Project) => void;
-  plan: 'rookie' | 'core' | 'plus' | 'ultimate';
+  plan: 'rookie' | 'core' | 'plus' | 'ultimate' | 'free' | 'starter' | 'pro' | 'agency' | string;
 }
 
 export default function ProjectBuilder({ project, onBack, onUpdateProject, plan }: ProjectBuilderProps) {
@@ -57,6 +57,8 @@ export default function ProjectBuilder({ project, onBack, onUpdateProject, plan 
   const [publishStatus, setPublishStatus] = useState<'idle' | 'publishing' | 'published'>('idle');
   const [customDomain, setCustomDomain] = useState(`${project.name.toLowerCase().replace(/\s+/g, '-')}.siteai.co`);
   const [selectedSectionId, setSelectedSectionId] = useState<string | null>(null);
+  const [previewMode, setPreviewMode] = useState<'editor' | '100vh'>(project.html ? '100vh' : 'editor');
+  const [codeFormat, setCodeFormat] = useState<'html' | 'react'>(project.html ? 'html' : 'react');
 
   // Google AI Studio settings and states
   const [selectedModel, setSelectedModel] = useState<string>('gemini-3.7-flash');
@@ -541,7 +543,8 @@ export default function GeneratedLandingPage() {
   };
 
   const handleCopyCode = () => {
-    navigator.clipboard.writeText(getGeneratedCode());
+    const textToCopy = codeFormat === 'html' && project.html ? project.html : getGeneratedCode();
+    navigator.clipboard.writeText(textToCopy);
     setCopied(true);
     setTimeout(() => setCopied(false), 2000);
   };
@@ -1070,6 +1073,29 @@ export default function GeneratedLandingPage() {
               <Smartphone className="w-3.5 h-3.5" />
             </button>
           </div>
+
+          {project.html && (
+            <div className="hidden md:flex items-center bg-slate-100 p-0.5 rounded-lg ml-2 border border-slate-200/60">
+              <button
+                onClick={() => setPreviewMode('100vh')}
+                className={`px-2.5 py-1 rounded-md text-[10px] font-extrabold uppercase tracking-wider transition-all cursor-pointer ${
+                  previewMode === '100vh' ? 'bg-indigo-600 text-white shadow-sm' : 'text-slate-600 hover:text-slate-900'
+                }`}
+                title="100vh High-Converting Production Preview"
+              >
+                100vh Live Site
+              </button>
+              <button
+                onClick={() => setPreviewMode('editor')}
+                className={`px-2.5 py-1 rounded-md text-[10px] font-extrabold uppercase tracking-wider transition-all cursor-pointer ${
+                  previewMode === 'editor' ? 'bg-indigo-600 text-white shadow-sm' : 'text-slate-600 hover:text-slate-900'
+                }`}
+                title="Interactive Section Editor"
+              >
+                Section Editor
+              </button>
+            </div>
+          )}
         </div>
 
         {/* Undo/Redo & Publish Actions */}
@@ -1232,8 +1258,8 @@ export default function GeneratedLandingPage() {
                           value={systemInstruction}
                           onChange={(e) => setSystemInstruction(e.target.value)}
                           rows={3}
-                          className="w-full bg-slate-50 border border-slate-200 rounded-xl p-2.5 text-xs text-slate-700 placeholder:text-slate-400 focus:outline-none focus:border-indigo-500 font-medium leading-relaxed"
-                          placeholder="Instruct the model..."
+                          aria-label="Instruct the model"
+                          className="w-full bg-slate-50 border border-slate-200 rounded-xl p-2.5 text-xs text-slate-700 focus:outline-none focus:border-indigo-500 font-medium leading-relaxed"
                         />
                       </div>
 
@@ -1386,14 +1412,14 @@ export default function GeneratedLandingPage() {
                     {/* Input Area */}
                     <input
                       type="text"
+                      aria-label="Ask AI to style, arrange, or modify"
                       value={helperQuery}
                       onChange={(e) => setHelperQuery(e.target.value)}
                       onKeyDown={(e) => {
                         if (e.key === 'Enter') handleSendCustomPrompt();
                       }}
                       disabled={isAnswering}
-                      placeholder={isListening ? "Listening..." : "Ask AI to style, arrange, or modify..."}
-                      className="flex-1 bg-transparent border-none text-xs text-slate-800 placeholder:text-slate-400 focus:outline-none focus:ring-0 font-medium px-2 py-1.5"
+                      className="flex-1 bg-transparent border-none text-xs text-slate-800 focus:outline-none focus:ring-0 font-medium px-2 py-1.5"
                     />
 
                     {/* Submit Sparkles Button */}
@@ -1440,7 +1466,7 @@ export default function GeneratedLandingPage() {
                     <div className="flex gap-2 mt-3 pt-3 border-t border-slate-200">
                       <input
                         type="text"
-                        placeholder="Add new page..."
+                        aria-label="Add new page name"
                         value={newPageName}
                         onChange={(e) => setNewPageName(e.target.value)}
                         className="flex-1 bg-white border border-slate-250 text-[11px] rounded-xl px-3 py-2 text-slate-800 focus:outline-none focus:border-indigo-500 focus:ring-2 focus:ring-indigo-500/10 font-medium"
@@ -1687,7 +1713,7 @@ export default function GeneratedLandingPage() {
             </div>
             <input 
               type="text"
-              placeholder="Ask AI to style or redesign (e.g., 'neon midnight', 'warm latte')..."
+              aria-label="Ask AI to style or redesign"
               value={bottomPrompt}
               onChange={(e) => setBottomPrompt(e.target.value)}
               onKeyDown={(e) => {
@@ -2049,9 +2075,9 @@ export default function GeneratedLandingPage() {
                           <div className="w-full max-w-md flex flex-col gap-2 mt-4">
                             <input 
                               type="email" 
-                              placeholder="Your email address" 
+                              aria-label="Email address"
                               disabled
-                              className="w-full bg-white border border-slate-200/60 rounded-xl px-4 py-2.5 text-xs text-slate-800 placeholder:text-slate-400 select-none cursor-not-allowed"
+                              className="w-full bg-white border border-slate-200/60 rounded-xl px-4 py-2.5 text-xs text-slate-800 select-none cursor-not-allowed"
                             />
                             <button 
                               className="w-full hover:opacity-95 text-white font-bold text-xs py-2.5 rounded-xl shadow-sm transition-all"

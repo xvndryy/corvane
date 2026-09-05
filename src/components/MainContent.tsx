@@ -47,7 +47,8 @@ import {
   Code,
   Share2,
   Mic,
-  Image
+  Image,
+  Wand2
 } from "lucide-react";
 import { Project } from "../types";
 import { SidebarTab } from "./Sidebar";
@@ -605,9 +606,13 @@ export default function MainContent({
 
       const enrichedPrompt = `${finalPrompt}\n\n[Interactive Creation Wizard Parameters: Target Audience: ${quizAnswers.audience}, Palette Vibe: ${quizAnswers.vibe}, CTA Goal: ${quizAnswers.cta}, Tone: ${quizAnswers.tone}, Essential Features: ${quizAnswers.features.join(', ')}]`;
 
+      const token = localStorage.getItem("corvane_auth_token") || localStorage.getItem("token") || "";
+      const headers: Record<string, string> = { "Content-Type": "application/json" };
+      if (token) headers["Authorization"] = `Bearer ${token}`;
+
       const response = await fetch("/api/generate", {
         method: "POST",
-        headers: { "Content-Type": "application/json" },
+        headers,
         body: JSON.stringify({ 
           prompt: enrichedPrompt,
           wizardAnswers: quizAnswers
@@ -701,7 +706,7 @@ export default function MainContent({
     : projects;
 
   return (
-    <main className="flex-1 bg-gradient-to-b from-white via-[#F8FAFC] to-[#F1F5F9] min-h-screen px-4 py-6 md:p-6 lg:p-8 overflow-y-auto overflow-x-hidden select-none font-sans relative">
+    <main className="flex-1 min-w-0 w-full bg-gradient-to-b from-white via-[#F8FAFC] to-[#F1F5F9] h-full md:h-screen px-4 py-6 md:p-6 lg:p-8 overflow-y-auto overflow-x-hidden select-none font-sans relative">
       {/* Immersive Full-Screen AI Loading Screen with Interactive Co-Pilot Quiz */}
       {isGenerating && (
         <div className="fixed inset-0 z-[99999] bg-slate-950/95 backdrop-blur-2xl flex flex-col items-center justify-center text-center p-6 overflow-y-auto">
@@ -954,435 +959,111 @@ export default function MainContent({
           transition={{ duration: 0.22, ease: "easeInOut" }}
           className="w-full"
         >
-          {/* VIEW: DASHBOARD */}
+          {/* VIEW: CLIENT SITES (MINIMALISTIC VERTICAL LIST ONLY) */}
           {activeTab === 'dashboard' && (
-            <div className="max-w-5xl mx-auto flex flex-col gap-6 font-sans select-none">
-              
-              {/* 1. TIME-AWARE GREETING */}
-              <div className="flex flex-col md:flex-row md:items-center justify-between gap-2 border-b border-slate-200/80 pb-4">
+            <div className="max-w-4xl mx-auto flex flex-col gap-4 font-sans">
+              <div className="flex items-center justify-between border-b border-slate-200 pb-3">
                 <div>
-                  <h1 className="font-display font-bold text-2xl md:text-3xl text-slate-900 tracking-tight">
-                    {getTimeGreeting()}, <span className="bg-gradient-to-r from-[#5865F2] via-indigo-600 to-purple-600 bg-clip-text text-transparent">Creator</span>
+                  <h1 className="text-xl font-bold text-slate-900 tracking-tight">
+                    Client Sites
                   </h1>
-                  <p className="text-xs md:text-sm text-slate-500 font-medium mt-0.5">
-                    Here is your workspace activity and performance snapshot.
+                  <p className="text-xs text-slate-500 font-medium">
+                    {projects.length === 1 ? '1 website created' : `${projects.length} websites created`}
                   </p>
                 </div>
-                <div className="flex items-center gap-2">
-                  <span className="text-[10px] font-extrabold text-emerald-700 bg-emerald-50 border border-emerald-200/80 px-3 py-1 rounded-full flex items-center gap-1.5">
-                    <span className="w-1.5 h-1.5 rounded-full bg-emerald-500 animate-pulse"></span>
-                    Server Engine Operational
-                  </span>
-                </div>
-              </div>
-
-              {/* 2. DAILY USAGE BAR */}
-              <div className="bg-white border border-slate-200/90 rounded-2xl p-3.5 shadow-sm flex flex-col sm:flex-row items-center justify-between gap-3 relative overflow-hidden">
-                <div className="absolute -right-10 -bottom-10 w-40 h-40 rounded-full bg-gradient-to-br from-[#5865F2]/10 to-purple-500/10 blur-2xl pointer-events-none"></div>
-
-                <div className="flex-1 w-full flex flex-col gap-1.5">
-                  <div className="flex items-center justify-between text-xs font-bold text-slate-800">
-                    <span className="flex items-center gap-2">
-                      <Zap className="w-4 h-4 text-[#5865F2]" />
-                      <span>Daily AI Credits Usage</span>
-                    </span>
-                    <span className="font-mono text-slate-600">
-                      {Math.max(0, maxUses - usesUsedToday)} of {maxUses} remaining
-                    </span>
-                  </div>
-                  
-                  {/* Slim Progress Bar */}
-                  <div className="w-full bg-slate-100 h-2 rounded-full overflow-hidden border border-slate-150">
-                    <div 
-                      className="bg-gradient-to-r from-[#5865F2] to-purple-600 h-full rounded-full transition-all duration-500"
-                      style={{ width: `${Math.min(100, Math.max(0, (usesUsedToday / maxUses) * 100))}%` }}
-                    ></div>
-                  </div>
-                </div>
-
                 <button
                   type="button"
                   onClick={() => {
-                    onTabChange?.('settings');
-                    setSettingsPanel('plans');
+                    onSelectProject(null);
+                    onTabChange?.('builder');
                   }}
-                  className="shrink-0 text-xs font-bold text-[#5865F2] hover:text-purple-700 bg-indigo-50/80 hover:bg-indigo-100/80 border border-indigo-200/60 px-3.5 py-1.5 rounded-xl transition-all cursor-pointer flex items-center gap-1.5 whitespace-nowrap"
+                  className="bg-slate-900 hover:bg-black text-white text-xs font-semibold px-4 py-2 rounded-xl transition-all cursor-pointer flex items-center gap-1.5 shadow-sm"
                 >
-                  <CreditCard className="w-3.5 h-3.5" />
-                  Manage Billing
+                  <Plus className="w-3.5 h-3.5" />
+                  <span>Create Website</span>
                 </button>
               </div>
 
-              {/* 3. FEATURE OVERVIEW SECTION */}
-              <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
-                {/* Web Builder Card */}
-                <div 
-                  onClick={() => onTabChange?.('builder')}
-                  className="bg-white border border-slate-200/90 hover:border-[#5865F2]/60 rounded-2xl p-4 shadow-sm hover:shadow-md transition-all cursor-pointer group flex flex-col justify-between"
-                >
-                  <div className="flex items-center justify-between mb-3">
-                    <div className="w-9 h-9 rounded-xl bg-indigo-50 border border-indigo-100 text-[#5865F2] flex items-center justify-center font-bold group-hover:scale-105 transition-transform">
-                      <Paintbrush className="w-4 h-4" />
-                    </div>
-                    <span className="text-[10px] font-extrabold text-indigo-600 bg-indigo-50 px-2.5 py-0.5 rounded-full font-mono">
-                      {projects.length} Sites
-                    </span>
-                  </div>
-                  <div>
-                    <h3 className="font-display font-bold text-slate-900 text-sm group-hover:text-[#5865F2] transition-colors flex items-center justify-between">
-                      Web Builder
-                      <ArrowUpRight className="w-4 h-4 text-slate-400 group-hover:text-[#5865F2] group-hover:translate-x-0.5 group-hover:-translate-y-0.5 transition-transform" />
-                    </h3>
-                    <p className="text-xs text-slate-500 font-medium mt-1 leading-relaxed">
-                      {projects.filter(p => p.status === 'published').length > 0 
-                        ? `${projects.filter(p => p.status === 'published').length} published sites live`
-                        : "Generate & customize React web platforms"}
-                    </p>
-                  </div>
-                </div>
-
-                {/* Lead Finder Card */}
-                <div 
-                  onClick={() => onTabChange?.('leads')}
-                  className="bg-white border border-slate-200/90 hover:border-[#5865F2]/60 rounded-2xl p-4 shadow-sm hover:shadow-md transition-all cursor-pointer group flex flex-col justify-between"
-                >
-                  <div className="flex items-center justify-between mb-3">
-                    <div className="w-9 h-9 rounded-xl bg-purple-50 border border-purple-100 text-purple-600 flex items-center justify-center font-bold group-hover:scale-105 transition-transform">
-                      <Search className="w-4 h-4" />
-                    </div>
-                    <span className="text-[10px] font-extrabold text-purple-600 bg-purple-50 px-2.5 py-0.5 rounded-full font-mono">
-                      {scannedLeads.length > 0 ? `${scannedLeads.length} Leads` : "Maps Active"}
-                    </span>
-                  </div>
-                  <div>
-                    <h3 className="font-display font-bold text-slate-900 text-sm group-hover:text-purple-600 transition-colors flex items-center justify-between">
-                      Lead Finder
-                      <ArrowUpRight className="w-4 h-4 text-slate-400 group-hover:text-purple-600 group-hover:translate-x-0.5 group-hover:-translate-y-0.5 transition-transform" />
-                    </h3>
-                    <p className="text-xs text-slate-500 font-medium mt-1 leading-relaxed">
-                      Scan Google Maps for unrepresented business prospects.
-                    </p>
-                  </div>
-                </div>
-
-                {/* Finance Card */}
-                <div 
-                  onClick={() => onTabChange?.('finance')}
-                  className="bg-white border border-slate-200/90 hover:border-[#5865F2]/60 rounded-2xl p-4 shadow-sm hover:shadow-md transition-all cursor-pointer group flex flex-col justify-between"
-                >
-                  <div className="flex items-center justify-between mb-3">
-                    <div className="w-9 h-9 rounded-xl bg-emerald-50 border border-emerald-100 text-emerald-600 flex items-center justify-center font-bold group-hover:scale-105 transition-transform">
-                      <TrendingUp className="w-4 h-4" />
-                    </div>
-                    <span className="text-[10px] font-extrabold text-emerald-600 bg-emerald-50 px-2.5 py-0.5 rounded-full font-mono">
-                      ${invoices.filter(i => i.status === 'paid').reduce((s, i) => s + i.amount, 0).toLocaleString()} Earned
-                    </span>
-                  </div>
-                  <div>
-                    <h3 className="font-display font-bold text-slate-900 text-sm group-hover:text-emerald-600 transition-colors flex items-center justify-between">
-                      Finance Hub
-                      <ArrowUpRight className="w-4 h-4 text-slate-400 group-hover:text-emerald-600 group-hover:translate-x-0.5 group-hover:-translate-y-0.5 transition-transform" />
-                    </h3>
-                    <p className="text-xs text-slate-500 font-medium mt-1 leading-relaxed">
-                      {invoices.length} client invoice ledgers & payout testing.
-                    </p>
-                  </div>
-                </div>
-              </div>
-
-              {/* 4 & 5. RECENT WORK vs NEW USER ONBOARDING STATE */}
-              {(projects.length > 0 || scannedLeads.length > 0 || invoices.length > 0) ? (
-                <div className="flex flex-col gap-8 mt-2">
-                  
-                  {/* Row 1: Recently Built Websites */}
-                  <div className="flex flex-col gap-3">
-                    <div className="flex items-center justify-between">
-                      <h2 className="font-display font-bold text-base text-slate-900 flex items-center gap-2">
-                        <Laptop className="w-4 h-4 text-[#5865F2]" />
-                        Recently Built Websites
-                      </h2>
-                      <button
-                        onClick={() => onTabChange?.('builder')}
-                        className="text-xs font-bold text-[#5865F2] hover:underline flex items-center gap-1 cursor-pointer"
-                      >
-                        View All ({projects.length}) <ChevronRight className="w-3.5 h-3.5" />
-                      </button>
-                    </div>
-
-                    {projects.length > 0 ? (
-                      <div className="overflow-x-auto snap-x snap-mandatory flex gap-4 pb-3 scrollbar-none">
-                        {projects.map((proj, idx) => (
-                          <div 
-                            key={proj.id}
-                            style={{ animationDelay: `${idx * 100}ms` }}
-                            className="snap-start min-w-[280px] sm:min-w-[320px] max-w-[340px] bg-white border border-slate-200/90 hover:border-[#5865F2]/50 rounded-2xl p-4 shadow-sm hover:shadow-md transition-all flex flex-col justify-between gap-3 animate-in fade-in slide-in-from-bottom-2 duration-300"
+              {/* Vertical List of Created Websites */}
+              {projects.length > 0 ? (
+                <div className="flex flex-col gap-2.5">
+                  {projects.map((proj) => (
+                    <div
+                      key={proj.id}
+                      className="bg-white border border-slate-200 hover:border-slate-300 rounded-xl p-4 shadow-xs flex flex-col sm:flex-row sm:items-center justify-between gap-3 transition-all"
+                    >
+                      <div className="flex-1 min-w-0">
+                        <div className="flex items-center gap-2 mb-1">
+                          <h2 className="font-bold text-sm text-slate-900 truncate">
+                            {proj.name}
+                          </h2>
+                          <span
+                            className={`text-[10px] font-bold uppercase tracking-wider px-2 py-0.5 rounded-full border ${
+                              proj.status === 'published'
+                                ? 'bg-emerald-50 text-emerald-700 border-emerald-200'
+                                : 'bg-slate-100 text-slate-600 border-slate-200'
+                            }`}
                           >
-                            <div>
-                              <div className="flex items-center justify-between mb-2">
-                                <span className="text-[10px] font-mono font-extrabold text-slate-400 bg-slate-100 px-2 py-0.5 rounded-md truncate max-w-[150px]">
-                                  {proj.domain || `${proj.name.toLowerCase().replace(/[^a-z0-9]/g, '')}.corvane.site`}
-                                </span>
-                                <span className={`text-[9px] font-extrabold uppercase tracking-wider px-2 py-0.5 rounded-full border ${
-                                  proj.status === 'published' 
-                                    ? 'bg-emerald-50 text-emerald-600 border-emerald-200' 
-                                    : 'bg-amber-50 text-amber-600 border-amber-200'
-                                }`}>
-                                  {proj.status}
-                                </span>
-                              </div>
-
-                              <h3 className="font-display font-bold text-sm text-slate-900 truncate">
-                                {proj.name}
-                              </h3>
-                              <p className="text-xs text-slate-500 font-medium line-clamp-2 mt-1">
-                                {proj.description}
-                              </p>
-                            </div>
-
-                            <div className="border-t border-slate-100 pt-3 flex items-center justify-between gap-2">
-                              <div className="text-[10px] text-slate-400 font-medium">
-                                <div>Created: {formatTimeAgo(proj.createdAt)}</div>
-                                <div>Edited: {formatTimeAgo(proj.updatedAt)}</div>
-                              </div>
-
-                              <button
-                                onClick={() => {
-                                  onSelectProject(proj);
-                                  onTabChange?.('builder');
-                                }}
-                                className="bg-gradient-to-r from-[#5865F2] to-purple-600 hover:opacity-95 text-white text-xs font-bold px-3 py-1.5 rounded-xl transition-all cursor-pointer flex items-center gap-1 shadow-sm"
-                              >
-                                Open in Builder
-                              </button>
-                            </div>
-                          </div>
-                        ))}
-                      </div>
-                    ) : (
-                      <div className="bg-slate-50 border border-dashed border-slate-200 rounded-2xl p-4 text-center text-xs text-slate-400 font-medium">
-                        No websites created yet. Launch the Web Builder to generate one.
-                      </div>
-                    )}
-                  </div>
-
-                  {/* Row 2: Recently Pitched Businesses */}
-                  <div className="flex flex-col gap-3">
-                    <div className="flex items-center justify-between">
-                      <h2 className="font-display font-bold text-base text-slate-900 flex items-center gap-2">
-                        <Search className="w-4 h-4 text-purple-600" />
-                        Recently Pitched Businesses
-                      </h2>
-                      <button
-                        onClick={() => onTabChange?.('leads')}
-                        className="text-xs font-bold text-purple-600 hover:underline flex items-center gap-1 cursor-pointer"
-                      >
-                        Open Lead Finder <ChevronRight className="w-3.5 h-3.5" />
-                      </button>
-                    </div>
-
-                    <div className="overflow-x-auto snap-x snap-mandatory flex gap-4 pb-3 scrollbar-none">
-                      {(scannedLeads.length > 0 ? scannedLeads : [
-                        { id: 'l1', name: 'The Blue Bean Espresso', formattedAddress: '74 Newbury St, Boston', email: 'contact@bluebean.com', score: 'Mobile Performance Audit', recommendation: 'Modern landing page proposal', rating: 3.8, lat: 0, lng: 0 },
-                        { id: 'l2', name: 'Beacon Hill Botanicals', formattedAddress: '12 Charles St, Boston', email: 'hello@beaconhill.com', score: 'No SSL Secure Lock', recommendation: 'Shopify/React storefront', rating: 4.1, lat: 0, lng: 0 },
-                        { id: 'l3', name: 'Verdant Bites Bistro', formattedAddress: '200 Hanover St, Boston', email: 'bistro@verdantbites.com', score: 'Slow load time (4.2s)', recommendation: 'Static Vite speedup', rating: 3.2, lat: 0, lng: 0 }
-                      ]).map((lead, idx) => (
-                        <div 
-                          key={lead.id}
-                          style={{ animationDelay: `${idx * 100}ms` }}
-                          className="snap-start min-w-[280px] sm:min-w-[320px] max-w-[340px] bg-white border border-slate-200/90 hover:border-purple-300 rounded-2xl p-4 shadow-sm hover:shadow-md transition-all flex flex-col justify-between gap-3 animate-in fade-in slide-in-from-bottom-2 duration-300"
-                        >
-                          <div>
-                            <div className="flex items-center justify-between mb-2">
-                              <span className="text-[10px] font-extrabold text-purple-600 bg-purple-50 px-2 py-0.5 rounded-md">
-                                PITCHED PROSPECT
-                              </span>
-                              <span className="text-[9px] font-extrabold uppercase tracking-wider px-2 py-0.5 rounded-full border bg-indigo-50 text-indigo-600 border-indigo-200">
-                                Audit Sent
-                              </span>
-                            </div>
-
-                            <h3 className="font-display font-bold text-sm text-slate-900 truncate">
-                              {lead.name}
-                            </h3>
-                            <p className="text-xs text-slate-500 font-medium truncate mt-0.5">
-                              {lead.formattedAddress}
-                            </p>
-                            <div className="text-[11px] font-medium text-slate-600 bg-slate-50 p-2 rounded-xl mt-2 border border-slate-100">
-                              <span className="text-purple-700 font-bold">Audit:</span> {lead.score}
-                            </div>
-                          </div>
-
-                          <div className="border-t border-slate-100 pt-3 flex items-center justify-between gap-2">
-                            <div className="text-[10px] text-slate-400 font-medium">
-                              <div>Created: 2h ago</div>
-                              <div>Status: Pitched</div>
-                            </div>
-
-                            <button
-                              onClick={() => onTabChange?.('leads')}
-                              className="bg-slate-900 hover:bg-black text-white text-xs font-bold px-3 py-1.5 rounded-xl transition-all cursor-pointer flex items-center gap-1 shadow-sm"
-                            >
-                              View Lead
-                            </button>
-                          </div>
+                            {proj.status}
+                          </span>
                         </div>
-                      ))}
-                    </div>
-                  </div>
-
-                  {/* Row 3: Recently Sold Websites */}
-                  <div className="flex flex-col gap-3">
-                    <div className="flex items-center justify-between">
-                      <h2 className="font-display font-bold text-base text-slate-900 flex items-center gap-2">
-                        <TrendingUp className="w-4 h-4 text-emerald-600" />
-                        Recently Sold Websites
-                      </h2>
-                      <button
-                        onClick={() => onTabChange?.('finance')}
-                        className="text-xs font-bold text-emerald-600 hover:underline flex items-center gap-1 cursor-pointer"
-                      >
-                        Open Finance Hub <ChevronRight className="w-3.5 h-3.5" />
-                      </button>
-                    </div>
-
-                    <div className="overflow-x-auto snap-x snap-mandatory flex gap-4 pb-3 scrollbar-none">
-                      {invoices.map((inv, idx) => (
-                        <div 
-                          key={inv.id}
-                          style={{ animationDelay: `${idx * 100}ms` }}
-                          className="snap-start min-w-[280px] sm:min-w-[320px] max-w-[340px] bg-white border border-slate-200/90 hover:border-emerald-300 rounded-2xl p-4 shadow-sm hover:shadow-md transition-all flex flex-col justify-between gap-3 animate-in fade-in slide-in-from-bottom-2 duration-300"
-                        >
-                          <div>
-                            <div className="flex items-center justify-between mb-2">
-                              <span className="text-[10px] font-mono font-extrabold text-slate-400 bg-slate-100 px-2 py-0.5 rounded-md">
-                                REF #{inv.id}
-                              </span>
-                              <span className={`text-[9px] font-extrabold uppercase tracking-wider px-2 py-0.5 rounded-full border ${
-                                inv.status === 'paid' 
-                                  ? 'bg-emerald-50 text-emerald-600 border-emerald-200' 
-                                  : 'bg-amber-50 text-amber-600 border-amber-200'
-                              }`}>
-                                {inv.status === 'paid' ? 'Sold / Paid' : 'Pending Pitch'}
-                              </span>
-                            </div>
-
-                            <h3 className="font-display font-bold text-sm text-slate-900 truncate">
-                              {inv.client}
-                            </h3>
-                            <div className="text-base font-extrabold text-slate-900 mt-1">
-                              ${inv.amount.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })} <span className="text-xs text-slate-400 font-normal">USD</span>
-                            </div>
-                          </div>
-
-                          <div className="border-t border-slate-100 pt-3 flex items-center justify-between gap-2">
-                            <div className="text-[10px] text-slate-400 font-medium">
-                              <div>Created: {formatTimeAgo(inv.date)}</div>
-                              <div>Status: {inv.status}</div>
-                            </div>
-
-                            <button
-                              onClick={() => onTabChange?.('finance')}
-                              className="bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold px-3 py-1.5 rounded-xl transition-all cursor-pointer flex items-center gap-1 shadow-sm"
-                            >
-                              View Ledger
-                            </button>
-                          </div>
+                        {proj.description && (
+                          <p className="text-xs text-slate-500 font-normal line-clamp-1 mb-1.5">
+                            {proj.description}
+                          </p>
+                        )}
+                        <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-[11px] text-slate-400">
+                          <span className="font-mono text-slate-500">
+                            {proj.domain || `${proj.name.toLowerCase().replace(/[^a-z0-9]/g, '')}.corvane.site`}
+                          </span>
+                          <span>•</span>
+                          <span>Updated {formatTimeAgo(proj.updatedAt)}</span>
                         </div>
-                      ))}
-                    </div>
-                  </div>
+                      </div>
 
+                      <div className="flex items-center gap-2 self-end sm:self-center shrink-0">
+                        <button
+                          type="button"
+                          onClick={() => {
+                            onSelectProject(proj);
+                            onTabChange?.('builder');
+                          }}
+                          className="bg-slate-100 hover:bg-slate-200 text-slate-800 text-xs font-semibold px-3 py-1.5 rounded-lg transition-all cursor-pointer flex items-center gap-1.5"
+                        >
+                          <ExternalLink className="w-3.5 h-3.5" />
+                          <span>Open in Builder</span>
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => onDeleteProject(proj.id)}
+                          title="Delete website"
+                          className="p-1.5 rounded-lg text-slate-400 hover:text-rose-600 hover:bg-rose-50 transition-all cursor-pointer"
+                        >
+                          <Trash2 className="w-4 h-4" />
+                        </button>
+                      </div>
+                    </div>
+                  ))}
                 </div>
               ) : (
-                /* NEW USER ONBOARDING STATE */
-                <div className="bg-slate-50/80 border border-slate-200/80 rounded-3xl p-6 shadow-sm flex flex-col gap-5 relative overflow-hidden mt-2">
-                  <div className="absolute top-0 right-0 w-80 h-80 rounded-full bg-gradient-to-br from-[#5865F2]/10 via-purple-500/10 to-transparent blur-3xl pointer-events-none"></div>
-
-                  <div>
-                    <span className="text-[10px] font-extrabold text-[#5865F2] bg-indigo-50 border border-indigo-200/80 px-3 py-1 rounded-full uppercase tracking-wider">
-                      Welcome to Corvane
-                    </span>
-                    <h2 className="font-display font-bold text-xl text-slate-900 tracking-tight mt-2">
-                      Your Agency Onboarding Roadmap
-                    </h2>
-                    <p className="text-xs text-slate-500 font-medium mt-1 max-w-xl leading-relaxed">
-                      You are set up on the default white canvas. Follow these three simple steps to find your first client, generate a custom web platform, and collect your first payout.
-                    </p>
-                  </div>
-
-                  <div className="grid grid-cols-1 md:grid-cols-3 gap-4 relative z-10">
-                    {/* Step 1 */}
-                    <div className="bg-white border border-slate-200/90 rounded-2xl p-5 shadow-sm flex flex-col justify-between gap-4 group hover:border-[#5865F2]/50 transition-all">
-                      <div>
-                        <div className="w-8 h-8 rounded-xl bg-purple-50 text-purple-600 font-bold text-xs flex items-center justify-center mb-3">
-                          1
-                        </div>
-                        <h3 className="font-display font-bold text-sm text-slate-900 group-hover:text-[#5865F2] transition-colors">
-                          Find Your First Client
-                        </h3>
-                        <p className="text-xs text-slate-500 font-medium mt-1 leading-relaxed">
-                          Scan Google Maps for local unrepresented businesses without websites or SSL locks.
-                        </p>
-                      </div>
-                      <button
-                        type="button"
-                        onClick={() => onTabChange?.('leads')}
-                        className="w-full bg-gradient-to-r from-[#5865F2] to-purple-600 text-white font-bold text-xs py-2 rounded-xl shadow-sm hover:opacity-95 transition-all cursor-pointer text-center flex items-center justify-center gap-1.5"
-                      >
-                        <Search className="w-3.5 h-3.5" />
-                        Open Lead Finder
-                      </button>
-                    </div>
-
-                    {/* Step 2 */}
-                    <div className="bg-white border border-slate-200/90 rounded-2xl p-5 shadow-sm flex flex-col justify-between gap-4 group hover:border-[#5865F2]/50 transition-all">
-                      <div>
-                        <div className="w-8 h-8 rounded-xl bg-indigo-50 text-[#5865F2] font-bold text-xs flex items-center justify-center mb-3">
-                          2
-                        </div>
-                        <h3 className="font-display font-bold text-slate-900 text-sm group-hover:text-[#5865F2] transition-colors">
-                          Build Your First Website
-                        </h3>
-                        <p className="text-xs text-slate-500 font-medium mt-1 leading-relaxed">
-                          Describe any business concept in natural language to compile a responsive site in 30s.
-                        </p>
-                      </div>
-                      <button
-                        type="button"
-                        onClick={() => onTabChange?.('builder')}
-                        className="w-full bg-gradient-to-r from-[#5865F2] to-purple-600 text-white font-bold text-xs py-2 rounded-xl shadow-sm hover:opacity-95 transition-all cursor-pointer text-center flex items-center justify-center gap-1.5"
-                      >
-                        <Paintbrush className="w-3.5 h-3.5" />
-                        Launch Web Builder
-                      </button>
-                    </div>
-
-                    {/* Step 3 */}
-                    <div className="bg-white border border-slate-200/90 rounded-2xl p-5 shadow-sm flex flex-col justify-between gap-4 group hover:border-[#5865F2]/50 transition-all">
-                      <div>
-                        <div className="w-8 h-8 rounded-xl bg-emerald-50 text-emerald-600 font-bold text-xs flex items-center justify-center mb-3">
-                          3
-                        </div>
-                        <h3 className="font-display font-bold text-slate-900 text-sm group-hover:text-emerald-600 transition-colors">
-                          Track Revenue & Invoices
-                        </h3>
-                        <p className="text-xs text-slate-500 font-medium mt-1 leading-relaxed">
-                          Draft client pitch proposals and offer direct Stripe checkout simulator links.
-                        </p>
-                      </div>
-                      <button
-                        type="button"
-                        onClick={() => onTabChange?.('finance')}
-                        className="w-full bg-gradient-to-r from-[#5865F2] to-purple-600 text-white font-bold text-xs py-2 rounded-xl shadow-sm hover:opacity-95 transition-all cursor-pointer text-center flex items-center justify-center gap-1.5"
-                      >
-                        <CreditCard className="w-3.5 h-3.5" />
-                        Explore Finance Hub
-                      </button>
-                    </div>
-                  </div>
+                <div className="bg-white border border-slate-200 rounded-xl p-8 text-center flex flex-col items-center justify-center">
+                  <p className="text-sm font-medium text-slate-700">No websites created yet</p>
+                  <p className="text-xs text-slate-400 mt-1 mb-4">
+                    Get started by launching the Web Builder.
+                  </p>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      onSelectProject(null);
+                      onTabChange?.('builder');
+                    }}
+                    className="bg-slate-900 hover:bg-black text-white text-xs font-semibold px-4 py-2 rounded-xl transition-all cursor-pointer flex items-center gap-1.5 shadow-sm"
+                  >
+                    <Plus className="w-3.5 h-3.5" />
+                    <span>Create Website</span>
+                  </button>
                 </div>
               )}
-
             </div>
           )}
 
@@ -1390,6 +1071,11 @@ export default function MainContent({
       {activeTab === 'builder' && (
         <WebBuilder 
           project={selectedProject || null}
+          initialPrompt={prompt || initialPrompt}
+          clearInitialPrompt={() => {
+            setPrompt("");
+            clearInitialPrompt?.();
+          }}
           onUpdateProject={(updated) => {
             onSelectProject(updated);
             const exists = projects.some(p => p.id === updated.id);
@@ -1757,7 +1443,6 @@ export default function MainContent({
                     <input 
                       type="email" 
                       required
-                      placeholder="owner@localveterinary.com" 
                       value={clientEmail}
                       onChange={(e) => setClientEmail(e.target.value)}
                       className="w-full bg-slate-50 border border-slate-100 rounded-xl px-3.5 py-2 text-xs text-slate-800 focus:outline-none focus:border-indigo-500 focus:bg-white font-medium"
@@ -1769,7 +1454,6 @@ export default function MainContent({
                     <input 
                       type="text" 
                       required
-                      placeholder="Veterinary Clinic" 
                       value={businessType}
                       onChange={(e) => setBusinessType(e.target.value)}
                       className="w-full bg-slate-50 border border-slate-100 rounded-xl px-3.5 py-2 text-xs text-slate-800 focus:outline-none focus:border-indigo-500 focus:bg-white font-medium"
@@ -1870,22 +1554,26 @@ export default function MainContent({
                 
                 <h2 className="font-display font-bold text-base text-slate-800 mb-3">Quick Invoice Creator</h2>
                 <form onSubmit={handleCreateInvoice} className="flex flex-col gap-3">
-                  <input 
-                    type="text" 
-                    required
-                    placeholder="Client/Project Name" 
-                    value={invoiceClient}
-                    onChange={(e) => setInvoiceClient(e.target.value)}
-                    className="w-full bg-slate-50 border border-slate-100 rounded-xl px-3 py-2.5 text-xs text-slate-800 focus:outline-none focus:border-indigo-500 focus:bg-white font-semibold"
-                  />
-                  <input 
-                    type="number" 
-                    required
-                    placeholder="Invoice Amount ($)" 
-                    value={invoiceAmount}
-                    onChange={(e) => setInvoiceAmount(e.target.value)}
-                    className="w-full bg-slate-50 border border-slate-100 rounded-xl px-3 py-2.5 text-xs text-slate-800 focus:outline-none focus:border-indigo-500 focus:bg-white font-semibold"
-                  />
+                  <div className="flex flex-col gap-1">
+                    <label className="text-[10px] text-slate-400 font-bold uppercase">Client/Project Name</label>
+                    <input 
+                      type="text" 
+                      required
+                      value={invoiceClient}
+                      onChange={(e) => setInvoiceClient(e.target.value)}
+                      className="w-full bg-slate-50 border border-slate-100 rounded-xl px-3 py-2.5 text-xs text-slate-800 focus:outline-none focus:border-indigo-500 focus:bg-white font-semibold"
+                    />
+                  </div>
+                  <div className="flex flex-col gap-1">
+                    <label className="text-[10px] text-slate-400 font-bold uppercase">Invoice Amount ($)</label>
+                    <input 
+                      type="number" 
+                      required
+                      value={invoiceAmount}
+                      onChange={(e) => setInvoiceAmount(e.target.value)}
+                      className="w-full bg-slate-50 border border-slate-100 rounded-xl px-3 py-2.5 text-xs text-slate-800 focus:outline-none focus:border-indigo-500 focus:bg-white font-semibold"
+                    />
+                  </div>
                   <button
                     type="submit"
                     className="w-full bg-indigo-600 hover:bg-indigo-500 text-white font-bold py-2.5 rounded-xl text-xs transition-colors cursor-pointer"
@@ -2075,7 +1763,6 @@ export default function MainContent({
                     type="text" 
                     required
                     disabled={isProcessingPayment}
-                    placeholder="Jane Doe"
                     value={checkoutName}
                     onChange={(e) => setCheckoutName(e.target.value)}
                     className="w-full bg-slate-50 border border-slate-200 focus:border-indigo-500 focus:bg-white focus:outline-none rounded-xl px-3.5 py-2.5 text-slate-800"
@@ -2090,7 +1777,6 @@ export default function MainContent({
                       type="text" 
                       required
                       disabled={isProcessingPayment}
-                      placeholder="4242 4242 4242 4242"
                       value={checkoutCard}
                       onChange={(e) => {
                         // Card input mask - format with spaces every 4 characters, up to 19 characters total
@@ -2114,7 +1800,6 @@ export default function MainContent({
                       type="text" 
                       required
                       disabled={isProcessingPayment}
-                      placeholder="MM/YY"
                       value={checkoutExpiry}
                       onChange={(e) => {
                         // Expiry format mask (MM/YY)
@@ -2136,7 +1821,6 @@ export default function MainContent({
                       type="password" 
                       required
                       disabled={isProcessingPayment}
-                      placeholder="•••"
                       value={checkoutCvv}
                       onChange={(e) => {
                         let val = e.target.value.replace(/\D/g, '');
@@ -2535,21 +2219,18 @@ export default function MainContent({
                                   <>
                                     <input 
                                       type="text" 
-                                      placeholder="Your Name" 
                                       required
                                       className="w-full px-3 py-2 text-xs border rounded-xl focus:outline-none"
                                       style={{ backgroundColor: previewProject.colors?.background || '#FFFFFF', borderColor: `${previewProject.colors?.primary || '#2563eb'}30`, color: previewProject.colors?.text || '#0F172A' }}
                                     />
                                     <input 
                                       type="email" 
-                                      placeholder="Your Email Address" 
                                       required
                                       className="w-full px-3 py-2 text-xs border rounded-xl focus:outline-none"
                                       style={{ backgroundColor: previewProject.colors?.background || '#FFFFFF', borderColor: `${previewProject.colors?.primary || '#2563eb'}30`, color: previewProject.colors?.text || '#0F172A' }}
                                     />
                                     <textarea 
                                       rows={3} 
-                                      placeholder="How can we help you?" 
                                       required
                                       className="w-full px-3 py-2 text-xs border rounded-xl focus:outline-none resize-none"
                                       style={{ backgroundColor: previewProject.colors?.background || '#FFFFFF', borderColor: `${previewProject.colors?.primary || '#2563eb'}30`, color: previewProject.colors?.text || '#0F172A' }}

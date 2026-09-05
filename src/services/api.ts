@@ -45,6 +45,7 @@ export async function apiClient<T = unknown>(
 
   try {
     const response = await fetch(endpoint, {
+      credentials: restOptions.credentials || 'include',
       ...restOptions,
       headers,
     });

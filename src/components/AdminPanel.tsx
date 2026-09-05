@@ -256,10 +256,10 @@ export default function AdminPanel() {
               <input
                 type="password"
                 required
+                aria-label="Secret Admin Key"
                 value={inputKey}
                 onChange={(e) => setInputKey(e.target.value)}
-                placeholder="Enter key..."
-                className="w-full bg-slate-50 border border-slate-200 focus:border-slate-400 focus:outline-none rounded-lg px-3.5 py-2.5 text-xs text-slate-800 placeholder:text-slate-400 font-mono tracking-widest text-center"
+                className="w-full bg-slate-50 border border-slate-200 focus:border-slate-400 focus:outline-none rounded-lg px-3.5 py-2.5 text-xs text-slate-800 font-mono tracking-widest text-center"
               />
             </div>
 
@@ -377,7 +377,7 @@ export default function AdminPanel() {
               <Award className="w-5 h-5 text-violet-500" />
             </div>
             <div>
-              <span className="text-[9px] font-extrabold text-slate-400 uppercase tracking-widest block leading-none">Plus (50/d)</span>
+              <span className="text-[9px] font-extrabold text-slate-400 uppercase tracking-widest block leading-none">Pro (50/d)</span>
               <span className="text-xl font-black font-display text-violet-600 mt-1 block leading-none">
                 {loading ? "..." : stats.plus}
               </span>
@@ -389,7 +389,7 @@ export default function AdminPanel() {
               <TrendingUp className="w-5 h-5 text-emerald-500" />
             </div>
             <div>
-              <span className="text-[9px] font-extrabold text-slate-400 uppercase tracking-widest block leading-none">Ultimate (150/d)</span>
+              <span className="text-[9px] font-extrabold text-slate-400 uppercase tracking-widest block leading-none">Agency (150/d)</span>
               <span className="text-xl font-black font-display text-emerald-600 mt-1 block leading-none">
                 {loading ? "..." : stats.ultimate}
               </span>
@@ -403,15 +403,15 @@ export default function AdminPanel() {
             <Search className="w-4 h-4 text-slate-400 absolute left-3.5 top-3.5" />
             <input
               type="text"
+              aria-label="Filter by email or username"
               value={searchQuery}
               onChange={(e) => setSearchQuery(e.target.value)}
-              placeholder="Filter by email or username..."
-              className="w-full bg-slate-50 border border-slate-200 focus:border-indigo-500 focus:bg-white focus:outline-none rounded-xl pl-10 pr-4 py-2.5 text-xs font-semibold placeholder:text-slate-400"
+              className="w-full bg-slate-50 border border-slate-200 focus:border-indigo-500 focus:bg-white focus:outline-none rounded-xl pl-10 pr-4 py-2.5 text-xs font-semibold"
             />
           </div>
 
           <div className="flex gap-1.5 bg-slate-100 p-1 rounded-xl w-full sm:w-auto overflow-x-auto shrink-0 scrollbar-none">
-            {["all", "rookie", "core", "plus", "ultimate"].map((tab) => (
+            {["all", "starter", "pro", "agency"].map((tab) => (
               <button
                 key={tab}
                 onClick={() => setFilterPlan(tab)}
@@ -476,10 +476,10 @@ export default function AdminPanel() {
                         onChange={(e) => handleUpdateUser(account.email, { plan: e.target.value })}
                         className="bg-white border rounded-lg px-2 py-1 text-[9px] font-extrabold uppercase tracking-wider text-slate-700"
                       >
-                        <option value="rookie">ROOKIE (3/d)</option>
-                        <option value="core">CORE (15/d)</option>
-                        <option value="plus">PLUS (50/d)</option>
-                        <option value="ultimate">ULTIMATE (150/d)</option>
+                        <option value="free">FREE (3/d)</option>
+                        <option value="starter">STARTER (15/d)</option>
+                        <option value="pro">PRO (50/d)</option>
+                        <option value="agency">AGENCY (150/d)</option>
                       </select>
                     </div>
 
@@ -600,10 +600,10 @@ export default function AdminPanel() {
                                   : "border-blue-300 text-blue-700 focus:ring-blue-500"
                               }`}
                             >
-                              <option value="rookie">ROOKIE (3/d)</option>
-                              <option value="core">CORE (15/d)</option>
-                              <option value="plus">PLUS (50/d)</option>
-                              <option value="ultimate">ULTIMATE (150/d)</option>
+                              <option value="free">FREE (3/d)</option>
+                              <option value="starter">STARTER (15/d)</option>
+                              <option value="pro">PRO (50/d)</option>
+                              <option value="agency">AGENCY (150/d)</option>
                             </select>
                           </div>
                         </td>

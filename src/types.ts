@@ -1,4 +1,12 @@
-export type SectionType = 'hero' | 'features' | 'testimonials' | 'gallery' | 'contact' | 'footer';
+export type SectionType = 'hero' | 'features' | 'testimonials' | 'gallery' | 'contact' | 'about' | 'footer' | 'faq' | 'stats';
+
+export interface PersonalizationAnswers {
+  ownerName: string;
+  yearsInBusiness: string;
+  biggestComplaint: string;
+  guarantee: string;
+  avgJobMetric: string;
+}
 
 export interface SectionItem {
   id: string;
@@ -56,6 +64,7 @@ export interface Project {
   colors: ProjectColors;
   fonts: ProjectFonts;
   sections: SiteSection[];
+  html?: string;
 }
 
 export interface GenerationResponse {
@@ -64,4 +73,5 @@ export interface GenerationResponse {
   colors: ProjectColors;
   fonts: ProjectFonts;
   sections: SiteSection[];
+  html?: string;
 }

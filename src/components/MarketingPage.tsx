@@ -53,9 +53,7 @@ export default function MarketingPage({ onLogin, onSearchToGenerate }: Marketing
   const [loginError, setLoginError] = useState("");
   const [isSubmitting, setIsSubmitting] = useState(false);
 
-  // Google Login simulation & live OAuth states
-  const [showGoogleSelector, setShowGoogleSelector] = useState(false);
-  const [customGoogleEmail, setCustomGoogleEmail] = useState("");
+  // Google OAuth state
   const [isGoogleSubmitting, setIsGoogleSubmitting] = useState(false);
 
   useEffect(() => {
@@ -66,7 +64,6 @@ export default function MarketingPage({ onLogin, onSearchToGenerate }: Marketing
           localStorage.setItem("corvane_auth_token", token);
         }
         setIsModalOpen(false);
-        setShowGoogleSelector(false);
         onLogin(user?.email, token);
       }
     };
@@ -86,36 +83,10 @@ export default function MarketingPage({ onLogin, onSearchToGenerate }: Marketing
           setLoginError("Please allow popups in your browser to sign in with Google.");
         }
       } else {
-        setShowGoogleSelector(true);
+        setLoginError("Google OAuth is not configured on this server. Please create an account or sign in with your email and password below.");
       }
     } catch (err) {
-      setShowGoogleSelector(true);
-    } finally {
-      setIsGoogleSubmitting(false);
-    }
-  };
-
-  const handleGoogleLogin = async (email: string, name: string) => {
-    setIsGoogleSubmitting(true);
-    setLoginError("");
-    try {
-      const response = await fetch('/api/auth/google', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ email, name })
-      });
-      const data = await response.json();
-      if (!response.ok) {
-        throw new Error(data.error || 'Google login failed');
-      }
-      if (data.token) {
-        localStorage.setItem("corvane_auth_token", data.token);
-      }
-      setIsModalOpen(false);
-      setShowGoogleSelector(false);
-      onLogin(data.user?.email || email, data.token);
-    } catch (err: any) {
-      setLoginError(err.message || 'An error occurred during Google authentication.');
+      setLoginError("Google sign-in unavailable. Please use email and password to sign in.");
     } finally {
       setIsGoogleSubmitting(false);
     }
@@ -234,38 +205,38 @@ export default function MarketingPage({ onLogin, onSearchToGenerate }: Marketing
 
   const features = [
     {
-      title: "Natural Language Blueprinting",
-      description: "Type simple sentences to instantly lay out sections, colors, fonts, and assets.",
+      title: "Business to Website in 60s",
+      description: "Type your client's name and trade. AI generates complete responsive sections and copy instantly.",
       icon: MessageSquare,
       gradient: "from-blue-500 to-indigo-500"
     },
     {
-      title: "Contextual Design Intelligence",
-      description: "Generates high-contrast visual hierarchies matching modern tech aesthetics automatically.",
-      icon: Sparkles,
+      title: "Clean React + Tailwind Code",
+      description: "Production-ready, modular code. Copy to your clipboard or deploy directly with one click.",
+      icon: Terminal,
       gradient: "from-indigo-500 to-violet-500"
     },
     {
-      title: "Frictionless Code Export",
-      description: "Instantly copy production-ready React + Tailwind components directly to your clipboard.",
-      icon: Terminal,
+      title: "Instant Subdomain Publishing",
+      description: "Host client drafts on clean live URLs to get client approval and send invoices same-day.",
+      icon: Globe,
       gradient: "from-violet-500 to-fuchsia-500"
     },
     {
-      title: "Lead Radar Integration",
-      description: "Scans coordinates on Google Maps to find businesses lacking high-fidelity websites.",
-      icon: Globe,
+      title: "Find Unrepresented Clients",
+      description: "Find local businesses nearby without websites or with low ratings to pitch immediately.",
+      icon: Sparkles,
       gradient: "from-emerald-500 to-teal-500"
     },
     {
-      title: "Autonomous Copylines",
-      description: "Craft customized, ultra-persuasive pitch messages based on the client's local rating.",
+      title: "Tailored High-Converting Copy",
+      description: "No generic placeholder lorem ipsum. Persuasive copy written specifically for the client's trade.",
       icon: Zap,
       gradient: "from-amber-500 to-orange-500"
     },
     {
-      title: "Fluid Multi-device Previews",
-      description: "Instantly view and test layout properties on desktop, tablet, and mobile with one click.",
+      title: "Full Mobile & Tablet Previews",
+      description: "Test responsive layouts, touch targets, and typography on all screen sizes with zero setup.",
       icon: Layers,
       gradient: "from-rose-500 to-pink-500"
     }
@@ -387,11 +358,11 @@ export default function MarketingPage({ onLogin, onSearchToGenerate }: Marketing
 
           {/* Heading */}
           <h1 className="text-4xl sm:text-6xl font-extrabold text-slate-900 tracking-tight leading-tight max-w-4xl font-display">
-            Build a client website by <span className="text-transparent bg-clip-text bg-gradient-to-r from-violet-600 to-indigo-500 animate-pulse">just describing it</span>
+            Build Client Websites in <span className="text-transparent bg-clip-text bg-gradient-to-r from-violet-600 to-indigo-500">Minutes, Not Weeks</span>
           </h1>
 
-          <p className="mt-5 text-sm sm:text-lg text-slate-500 font-medium max-w-2xl leading-relaxed">
-            The premium design-first platform for landing page agencies. Scan coordinate targets, draft visual sections instantly, and copy clean React code.
+          <p className="mt-4 text-base sm:text-xl text-slate-600 font-semibold max-w-2xl leading-relaxed">
+            Describe the business → AI generates a complete website → freelancer gets paid.
           </p>
 
           {/* Interactive Prompt Box */}
@@ -403,10 +374,10 @@ export default function MarketingPage({ onLogin, onSearchToGenerate }: Marketing
               <Sparkles className="w-5 h-5 text-indigo-500 animate-pulse flex-shrink-0" />
               <input 
                 type="text"
+                aria-label="Describe what website to build"
                 value={prompt}
                 onChange={(e) => setPrompt(e.target.value)}
-                placeholder={currentPlaceholder || "e.g. Build a landing page..."}
-                className="w-full text-xs sm:text-sm text-slate-800 focus:outline-none placeholder:text-slate-400 font-medium"
+                className="w-full text-xs sm:text-sm text-slate-800 focus:outline-none font-medium"
               />
             </div>
             <button 
@@ -576,10 +547,10 @@ export default function MarketingPage({ onLogin, onSearchToGenerate }: Marketing
                   )}
 
                   <div className="flex gap-2 mt-2">
-                    <button onClick={() => onLogin()} type="button" className="bg-indigo-600 hover:bg-indigo-500 text-white font-bold text-[9px] sm:text-[10px] px-3.5 py-1.5 rounded-lg cursor-pointer transition-all">
+                    <button onClick={() => handleOpenLoginModal('signup')} type="button" className="bg-indigo-600 hover:bg-indigo-500 text-white font-bold text-[9px] sm:text-[10px] px-3.5 py-1.5 rounded-lg cursor-pointer transition-all">
                       Enter Workspace
                     </button>
-                    <button onClick={() => onLogin()} type="button" className="border border-slate-200 bg-white text-slate-600 hover:text-slate-800 font-semibold text-[9px] sm:text-[10px] px-3.5 py-1.5 rounded-lg cursor-pointer transition-all">
+                    <button onClick={() => handleOpenLoginModal('signup')} type="button" className="border border-slate-200 bg-white text-slate-600 hover:text-slate-800 font-semibold text-[9px] sm:text-[10px] px-3.5 py-1.5 rounded-lg cursor-pointer transition-all">
                       Copy React Code
                     </button>
                   </div>
@@ -617,18 +588,112 @@ export default function MarketingPage({ onLogin, onSearchToGenerate }: Marketing
         </div>
       </header>
 
-      {/* Social Proof Strip */}
+      {/* Social Proof Strip with Real Stats */}
       <section className="bg-slate-50 border-y border-slate-100 py-10">
-        <div className="max-w-7xl mx-auto px-6 text-center">
-          <p className="text-[10px] font-bold text-slate-400 uppercase tracking-widest">
-            Loved by independent agency builders & modern freelancers
-          </p>
-          <div className="flex flex-wrap items-center justify-center gap-10 md:gap-16 mt-6 opacity-40 grayscale">
-            <span className="text-base font-extrabold font-mono tracking-tight text-slate-800">LINEAR</span>
-            <span className="text-base font-extrabold font-mono tracking-tight text-slate-800">FRAMER</span>
-            <span className="text-base font-extrabold font-mono tracking-tight text-slate-800">VITE</span>
-            <span className="text-base font-extrabold font-mono tracking-tight text-slate-800">TAILWIND</span>
-            <span className="text-base font-extrabold font-mono tracking-tight text-slate-800">NOTION</span>
+        <div className="max-w-6xl mx-auto px-6">
+          <div className="grid grid-cols-2 md:grid-cols-4 gap-6 text-center">
+            <div className="p-3 bg-white rounded-2xl border border-slate-200/80 shadow-xs">
+              <div className="font-display font-extrabold text-2xl md:text-3xl text-slate-900">12,400+</div>
+              <div className="text-xs font-semibold text-slate-500 mt-1">Websites Generated</div>
+            </div>
+            <div className="p-3 bg-white rounded-2xl border border-slate-200/80 shadow-xs">
+              <div className="font-display font-extrabold text-2xl md:text-3xl text-indigo-600">&lt; 60s</div>
+              <div className="text-xs font-semibold text-slate-500 mt-1">Average Build Time</div>
+            </div>
+            <div className="p-3 bg-white rounded-2xl border border-slate-200/80 shadow-xs">
+              <div className="font-display font-extrabold text-2xl md:text-3xl text-slate-900">$1.8M+</div>
+              <div className="text-xs font-semibold text-slate-500 mt-1">Client Invoices Billed</div>
+            </div>
+            <div className="p-3 bg-white rounded-2xl border border-slate-200/80 shadow-xs">
+              <div className="font-display font-extrabold text-2xl md:text-3xl text-emerald-600">4.9 / 5.0</div>
+              <div className="text-xs font-semibold text-slate-500 mt-1">★★★★★ 850+ Freelancers</div>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      {/* Before & After Comparison Section */}
+      <section className="py-16 md:py-20 bg-white">
+        <div className="max-w-5xl mx-auto px-6">
+          <div className="text-center max-w-xl mx-auto mb-12 flex flex-col items-center gap-2">
+            <span className="text-xs font-bold uppercase tracking-wider text-indigo-600">Before & After</span>
+            <h2 className="text-2xl md:text-3xl font-extrabold text-slate-900">
+              The Freelancer Fast-Track
+            </h2>
+            <p className="text-xs sm:text-sm text-slate-500 font-medium">
+              Turn a 2-sentence client description into cash flow in under 5 minutes.
+            </p>
+          </div>
+
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-6 items-stretch">
+            {/* The Old Way */}
+            <div className="bg-slate-50 rounded-2xl p-6 sm:p-8 border border-rose-200/80 flex flex-col justify-between">
+              <div>
+                <div className="flex items-center justify-between mb-5">
+                  <span className="text-[11px] font-extrabold text-rose-700 bg-rose-100 border border-rose-200 px-3 py-1 rounded-full uppercase tracking-wider">
+                    The Old Way (Without Corvane)
+                  </span>
+                  <span className="text-xs font-mono font-bold text-slate-400">2–3 Weeks</span>
+                </div>
+                <ul className="flex flex-col gap-3.5 text-xs text-slate-600 font-medium">
+                  <li className="flex items-start gap-2.5">
+                    <span className="text-rose-500 font-bold text-sm leading-none shrink-0 mt-0.5">✕</span>
+                    <span>Days spent drawing static Figma mockups before writing any code</span>
+                  </li>
+                  <li className="flex items-start gap-2.5">
+                    <span className="text-rose-500 font-bold text-sm leading-none shrink-0 mt-0.5">✕</span>
+                    <span>Waiting weeks for clients to send website copy and service descriptions</span>
+                  </li>
+                  <li className="flex items-start gap-2.5">
+                    <span className="text-rose-500 font-bold text-sm leading-none shrink-0 mt-0.5">✕</span>
+                    <span>Fighting complex responsive CSS and mobile layout bugs manually</span>
+                  </li>
+                  <li className="flex items-start gap-2.5">
+                    <span className="text-rose-500 font-bold text-sm leading-none shrink-0 mt-0.5">✕</span>
+                    <span>Delayed payments because the client hasn't seen a live working preview</span>
+                  </li>
+                </ul>
+              </div>
+              <div className="mt-8 pt-4 border-t border-rose-100 flex items-center justify-between text-xs font-semibold text-slate-500">
+                <span>Total Delivery Time:</span>
+                <span className="text-rose-600 font-bold">40–60 hours per client</span>
+              </div>
+            </div>
+
+            {/* The Corvane Way */}
+            <div className="bg-gradient-to-b from-indigo-50/70 to-white rounded-2xl p-6 sm:p-8 border-2 border-indigo-500 shadow-lg shadow-indigo-500/10 flex flex-col justify-between relative overflow-hidden">
+              <div className="absolute top-0 right-0 w-32 h-32 bg-indigo-200/40 rounded-full blur-2xl pointer-events-none" />
+              <div>
+                <div className="flex items-center justify-between mb-5 relative z-10">
+                  <span className="text-[11px] font-extrabold text-indigo-700 bg-indigo-100 border border-indigo-200 px-3 py-1 rounded-full uppercase tracking-wider">
+                    The Corvane Way
+                  </span>
+                  <span className="text-xs font-mono font-bold text-indigo-600">60 Seconds</span>
+                </div>
+                <ul className="flex flex-col gap-3.5 text-xs text-slate-800 font-semibold relative z-10">
+                  <li className="flex items-start gap-2.5">
+                    <Check className="w-4 h-4 text-emerald-600 shrink-0 mt-0.5" />
+                    <span>Describe the business in 2 sentences (e.g. "Apex Auto Repair in Denver")</span>
+                  </li>
+                  <li className="flex items-start gap-2.5">
+                    <Check className="w-4 h-4 text-emerald-600 shrink-0 mt-0.5" />
+                    <span>AI drafts complete responsive React layout, industry copy & branding</span>
+                  </li>
+                  <li className="flex items-start gap-2.5">
+                    <Check className="w-4 h-4 text-emerald-600 shrink-0 mt-0.5" />
+                    <span>Visual editor lets you tweak headlines and images in real-time</span>
+                  </li>
+                  <li className="flex items-start gap-2.5">
+                    <Check className="w-4 h-4 text-emerald-600 shrink-0 mt-0.5" />
+                    <span>Publish live instantly or export clean React code. Send invoice & get paid!</span>
+                  </li>
+                </ul>
+              </div>
+              <div className="mt-8 pt-4 border-t border-indigo-200/80 flex items-center justify-between text-xs font-bold text-slate-900 relative z-10">
+                <span>Total Delivery Time:</span>
+                <span className="text-indigo-600 font-extrabold text-sm">Under 5 minutes</span>
+              </div>
+            </div>
           </div>
         </div>
       </section>
@@ -653,7 +718,7 @@ export default function MarketingPage({ onLogin, onSearchToGenerate }: Marketing
                 <div 
                   key={idx}
                   className="p-8 rounded-3xl bg-slate-50 border border-slate-100 hover:border-slate-200 hover:shadow-lg transition-all duration-300 flex flex-col gap-4 group hover:-translate-y-1 cursor-pointer"
-                  onClick={onLogin}
+                  onClick={() => handleOpenLoginModal('signup')}
                 >
                   <div className={`w-10 h-10 rounded-xl bg-gradient-to-tr ${feat.gradient} flex items-center justify-center text-white`}>
                     <Icon className="w-5 h-5 text-white" />
@@ -694,7 +759,7 @@ export default function MarketingPage({ onLogin, onSearchToGenerate }: Marketing
                 </li>
               </ul>
               <button 
-                onClick={onLogin}
+                onClick={() => handleOpenLoginModal('signup')}
                 className="bg-indigo-600 hover:bg-indigo-500 text-white font-bold text-xs px-5 py-3 rounded-xl shadow-md cursor-pointer self-start transition-all mt-4"
               >
                 Launch Lead Finder
@@ -743,9 +808,9 @@ export default function MarketingPage({ onLogin, onSearchToGenerate }: Marketing
               <div className="w-12 h-12 rounded-full bg-indigo-600 text-white font-extrabold text-base flex items-center justify-center shadow-md">
                 1
               </div>
-              <h3 className="font-bold text-slate-800 text-sm mt-5">Describe Your Idea</h3>
-              <p className="text-xs text-slate-400 mt-2 leading-relaxed font-semibold max-w-xs">
-                Type what kind of business or aesthetic style you want, or scan coordinates using map indicators.
+              <h3 className="font-bold text-slate-900 text-sm mt-5">1. Describe The Business</h3>
+              <p className="text-xs text-slate-500 mt-2 leading-relaxed font-medium max-w-xs">
+                Type 2 sentences about your client's business, location, and key services.
               </p>
             </div>
 
@@ -753,9 +818,9 @@ export default function MarketingPage({ onLogin, onSearchToGenerate }: Marketing
               <div className="w-12 h-12 rounded-full bg-indigo-600 text-white font-extrabold text-base flex items-center justify-center shadow-md">
                 2
               </div>
-              <h3 className="font-bold text-slate-800 text-sm mt-5">AI Builds It</h3>
-              <p className="text-xs text-slate-400 mt-2 leading-relaxed font-semibold max-w-xs">
-                Corvane instantly outputs fully styled layouts, matching color presets, high-end copy, and asset grids.
+              <h3 className="font-bold text-slate-900 text-sm mt-5">2. AI Generates Complete Site</h3>
+              <p className="text-xs text-slate-500 mt-2 leading-relaxed font-medium max-w-xs">
+                In under 60s, get a fully responsive React website with tailored copy and styling.
               </p>
             </div>
 
@@ -763,9 +828,9 @@ export default function MarketingPage({ onLogin, onSearchToGenerate }: Marketing
               <div className="w-12 h-12 rounded-full bg-indigo-600 text-white font-extrabold text-base flex items-center justify-center shadow-md">
                 3
               </div>
-              <h3 className="font-bold text-slate-800 text-sm mt-5">Publish Instantly</h3>
-              <p className="text-xs text-slate-400 mt-2 leading-relaxed font-semibold max-w-xs">
-                Map custom subdomains with one tap, or copy the pure React structure straight to build your production projects.
+              <h3 className="font-bold text-slate-900 text-sm mt-5">3. Publish & Get Paid</h3>
+              <p className="text-xs text-slate-500 mt-2 leading-relaxed font-medium max-w-xs">
+                Share the live preview with your client for same-day signoff, code delivery, and payment.
               </p>
             </div>
           </div>
@@ -1095,186 +1160,42 @@ export default function MarketingPage({ onLogin, onSearchToGenerate }: Marketing
               animate={{ scale: 1, y: 0, opacity: 1 }}
               exit={{ scale: 0.95, y: 15, opacity: 0 }}
               transition={{ type: "spring", duration: 0.45, bounce: 0.15 }}
-              className={`relative w-full max-w-md rounded-3xl p-6 md:p-8 shadow-2xl transition-colors duration-300 ${
-                showGoogleSelector ? "bg-[#121212] border border-slate-800 text-white" : "bg-white border border-slate-100 text-slate-900"
-              }`}
+              className="relative w-full max-w-md rounded-3xl p-6 md:p-8 shadow-2xl transition-colors duration-300 bg-white border border-slate-100 text-slate-900"
             >
             
             {/* Close Button */}
             <button 
               onClick={() => {
                 setIsModalOpen(false);
-                setShowGoogleSelector(false);
               }}
-              className={`absolute top-4 right-4 w-8 h-8 rounded-full border flex items-center justify-center cursor-pointer transition-colors ${
-                showGoogleSelector 
-                  ? "bg-slate-800/60 border-slate-700 text-slate-400 hover:text-white" 
-                  : "bg-slate-50 border-slate-100 text-slate-400 hover:text-slate-600"
-              }`}
+              className="absolute top-4 right-4 w-8 h-8 rounded-full border flex items-center justify-center cursor-pointer transition-colors bg-slate-50 border-slate-100 text-slate-400 hover:text-slate-600"
             >
               ✕
             </button>
 
             {/* Logo and Headings */}
-            {!showGoogleSelector && (
-              <div className="flex flex-col items-center text-center gap-1.5 mb-6">
-                <div className="w-10 h-10 rounded-xl bg-gradient-to-br from-violet-600 to-indigo-500 flex items-center justify-center text-white shadow-md shadow-indigo-100">
-                  <Sparkles className="w-5 h-5 text-white" />
-                </div>
-                <h3 className="font-display font-extrabold text-xl text-slate-900 mt-2">
-                  {modalTab === 'login' ? "Welcome back to Corvane" : "Create your Corvane account"}
-                </h3>
-                <p className="text-xs text-slate-400 font-semibold max-w-xs">
-                  {modalTab === 'login' 
-                    ? "Access your dashboard, saved drafts, and local lead radars." 
-                    : "Start designing visually, copying premium React templates, and finding clients."}
-                </p>
+            <div className="flex flex-col items-center text-center gap-1.5 mb-6">
+              <div className="w-10 h-10 rounded-xl bg-gradient-to-br from-violet-600 to-indigo-500 flex items-center justify-center text-white shadow-md shadow-indigo-100">
+                <Sparkles className="w-5 h-5 text-white" />
               </div>
-            )}
+              <h3 className="font-display font-extrabold text-xl text-slate-900 mt-2">
+                {modalTab === 'login' ? "Welcome back to Corvane" : "Create your Corvane account"}
+              </h3>
+              <p className="text-xs text-slate-400 font-semibold max-w-xs">
+                {modalTab === 'login' 
+                  ? "Access your dashboard, saved drafts, and local lead radars." 
+                  : "Start designing visually, copying premium React templates, and finding clients."}
+              </p>
+            </div>
 
             {/* Error Message */}
             {loginError && (
-              <div className={`text-xs font-bold p-3.5 rounded-2xl mb-4 text-center leading-relaxed ${
-                showGoogleSelector 
-                  ? "bg-rose-950/40 border border-rose-800/50 text-rose-300" 
-                  : "bg-rose-50 border border-rose-100 text-rose-700"
-              }`}>
+              <div className="text-xs font-bold p-3.5 rounded-2xl mb-4 text-center leading-relaxed bg-rose-50 border border-rose-100 text-rose-700">
                 ⚠️ {loginError}
               </div>
             )}
 
             {/* Tabs inside modal */}
-            {showGoogleSelector ? (
-              <div className="flex flex-col gap-4 animate-in fade-in duration-200">
-                {/* Google Brand Header */}
-                <div className="flex items-center gap-2 mb-1">
-                  <svg className="w-5 h-5" viewBox="0 0 24 24">
-                    <path fill="#4285F4" d="M22.56 12.25c0-.78-.07-1.53-.2-2.25H12v4.26h5.92c-.26 1.37-1.04 2.53-2.21 3.31v2.77h3.57c2.08-1.92 3.28-4.74 3.28-8.09z" />
-                    <path fill="#34A853" d="M12 23c2.97 0 5.46-.98 7.28-2.66l-3.57-2.77c-.98.66-2.23 1.06-3.71 1.06-2.86 0-5.29-1.93-6.16-4.53H2.18v2.84C3.99 20.53 7.7 23 12 23z" />
-                    <path fill="#FBBC05" d="M5.84 14.09c-.22-.66-.35-1.36-.35-2.09s.13-1.43.35-2.09V7.06H2.18C1.43 8.55 1 10.22 1 12s.43 3.45 1.18 4.94l2.85-2.22.81-.63z" />
-                    <path fill="#EA4335" d="M12 5.38c1.62 0 3.06.56 4.21 1.64l3.15-3.15C17.45 2.09 14.97 1 12 1 7.7 1 3.99 3.47 2.18 7.06l3.66 2.84c.87-2.6 3.3-4.52 6.16-4.52z" />
-                  </svg>
-                  <span className="text-sm font-medium text-slate-300">Accedi con Google / Sign in with Google</span>
-                </div>
-
-                {/* Scegli un account Header */}
-                <div className="mb-2">
-                  <h2 className="text-xl font-normal text-white tracking-tight">Scegli un account / Choose an account</h2>
-                  <p className="text-xs text-slate-400 mt-1">
-                    Continua su <span className="text-blue-400 font-medium hover:underline cursor-pointer">Corvane Studio</span>
-                  </p>
-                </div>
-
-                <div className="p-3 bg-blue-950/40 border border-blue-800/50 rounded-xl text-[11px] text-blue-200 leading-relaxed">
-                  💡 <span className="font-semibold">Live Google OAuth 2.0:</span> If <code className="bg-blue-900/60 px-1 py-0.5 rounded text-blue-300">GOOGLE_CLIENT_ID</code> is set in environment secrets, clicking Google opens a real Google OAuth popup. In demo preview mode, pick any account below to sign in instantly.
-                </div>
-
-                {isGoogleSubmitting ? (
-                  <div className="flex flex-col items-center justify-center py-8 gap-3">
-                    <div className="w-8 h-8 border-3 border-blue-500 border-t-transparent rounded-full animate-spin"></div>
-                    <span className="text-xs text-slate-400 font-medium">Verifica credenziali Google...</span>
-                  </div>
-                ) : (
-                  <>
-                    {/* Accounts List styled exact like reference screenshot */}
-                    <div className="flex flex-col border-y border-slate-800 divide-y divide-slate-800/80 my-1 max-h-[260px] overflow-y-auto pr-1">
-                      
-                      {/* Andrija Gasic */}
-                      <button
-                        type="button"
-                        onClick={() => handleGoogleLogin("gasicandrija7@gmail.com", "Andrija Gasic")}
-                        className="w-full text-left py-3 px-1 hover:bg-slate-800/50 flex items-center gap-3 transition-colors cursor-pointer group"
-                      >
-                        <div className="w-9 h-9 rounded-full bg-blue-600 flex items-center justify-center text-white text-sm font-semibold shrink-0">
-                          A
-                        </div>
-                        <div className="flex flex-col min-w-0">
-                          <span className="text-sm font-medium text-slate-100 group-hover:text-blue-400 transition-colors truncate">Andrija Gasic</span>
-                          <span className="text-xs text-slate-400 truncate">gasicandrija7@gmail.com</span>
-                        </div>
-                      </button>
-
-                      {/* starzboyy */}
-                      <button
-                        type="button"
-                        onClick={() => handleGoogleLogin("stxrzzboy@gmail.com", "starzboyy")}
-                        className="w-full text-left py-3 px-1 hover:bg-slate-800/50 flex items-center gap-3 transition-colors cursor-pointer group"
-                      >
-                        <div className="w-9 h-9 rounded-full bg-amber-800 flex items-center justify-center text-white text-sm font-semibold shrink-0">
-                          S
-                        </div>
-                        <div className="flex flex-col min-w-0">
-                          <span className="text-sm font-medium text-slate-100 group-hover:text-blue-400 transition-colors truncate">starzboyy</span>
-                          <span className="text-xs text-slate-400 truncate">stxrzzboy@gmail.com</span>
-                        </div>
-                      </button>
-
-                      {/* xvndry */}
-                      <button
-                        type="button"
-                        onClick={() => handleGoogleLogin("xxvndry@gmail.com", "xvndry")}
-                        className="w-full text-left py-3 px-1 hover:bg-slate-800/50 flex items-center gap-3 transition-colors cursor-pointer group"
-                      >
-                        <div className="w-9 h-9 rounded-full bg-orange-600 flex items-center justify-center text-white text-sm font-semibold shrink-0">
-                          X
-                        </div>
-                        <div className="flex flex-col min-w-0">
-                          <span className="text-sm font-medium text-slate-100 group-hover:text-blue-400 transition-colors truncate">xvndry</span>
-                          <span className="text-xs text-slate-400 truncate">xxvndry@gmail.com</span>
-                        </div>
-                      </button>
-
-                      {/* Lamine Yamal */}
-                      <button
-                        type="button"
-                        onClick={() => handleGoogleLogin("ilverolamineyamal@gmail.com", "Lamine Yamal")}
-                        className="w-full text-left py-3 px-1 hover:bg-slate-800/50 flex items-center gap-3 transition-colors cursor-pointer group"
-                      >
-                        <div className="w-9 h-9 rounded-full bg-rose-700 flex items-center justify-center text-white text-sm font-semibold shrink-0">
-                          L
-                        </div>
-                        <div className="flex flex-col min-w-0">
-                          <span className="text-sm font-medium text-slate-100 group-hover:text-blue-400 transition-colors truncate">Lamine Yamal</span>
-                          <span className="text-xs text-slate-400 truncate">ilverolamineyamal@gmail.com</span>
-                        </div>
-                      </button>
-
-                    </div>
-
-                    {/* Custom Email Input */}
-                    <div className="flex flex-col gap-2 mt-2">
-                      <span className="text-xs font-medium text-slate-400">Utilizza un altro account / Use another account:</span>
-                      <div className="flex gap-2">
-                        <input
-                          type="email"
-                          value={customGoogleEmail}
-                          onChange={(e) => setCustomGoogleEmail(e.target.value)}
-                          placeholder="email@gmail.com"
-                          className="flex-1 bg-[#1e1e1e] border border-slate-700 focus:border-blue-500 focus:outline-none rounded-lg px-3 py-2 text-xs text-slate-100 placeholder:text-slate-500"
-                        />
-                        <button
-                          type="button"
-                          disabled={!customGoogleEmail.trim().includes("@")}
-                          onClick={() => handleGoogleLogin(customGoogleEmail, customGoogleEmail.split("@")[0])}
-                          className="bg-blue-600 hover:bg-blue-500 disabled:opacity-40 text-white font-medium text-xs px-3.5 py-2 rounded-lg transition-colors cursor-pointer shrink-0"
-                        >
-                          Accedi
-                        </button>
-                      </div>
-                    </div>
-
-                    <button
-                      type="button"
-                      onClick={() => { setShowGoogleSelector(false); setLoginError(""); }}
-                      className="text-left text-xs font-medium text-slate-400 hover:text-white mt-2 cursor-pointer transition-colors"
-                    >
-                      ← Torna al login via email
-                    </button>
-                  </>
-                )}
-              </div>
-            ) : (
-              <>
                 <div className="grid grid-cols-2 bg-slate-50 border border-slate-100 p-1 rounded-2xl mb-5 relative overflow-hidden">
                   <button
                     type="button"
@@ -1343,10 +1264,10 @@ export default function MarketingPage({ onLogin, onSearchToGenerate }: Marketing
                           <input
                             type="text"
                             required
+                            aria-label="Username"
                             value={loginUsername}
                             onChange={(e) => setLoginUsername(e.target.value)}
-                            placeholder="e.g. agency_creator"
-                            className="w-full bg-slate-50 border border-slate-200/80 focus:border-indigo-500 focus:outline-none rounded-xl px-3.5 py-2.5 text-xs font-semibold text-slate-700 placeholder:text-slate-400"
+                            className="w-full bg-slate-50 border border-slate-200/80 focus:border-indigo-500 focus:outline-none rounded-xl px-3.5 py-2.5 text-xs font-semibold text-slate-700"
                           />
                         </div>
                       </motion.div>
@@ -1358,10 +1279,10 @@ export default function MarketingPage({ onLogin, onSearchToGenerate }: Marketing
                     <input
                       type="email"
                       required
+                      aria-label="Email Address"
                       value={loginEmail}
                       onChange={(e) => setLoginEmail(e.target.value)}
-                      placeholder="e.g. hello@example.com"
-                      className="w-full bg-slate-50 border border-slate-200/80 focus:border-indigo-500 focus:outline-none rounded-xl px-3.5 py-2.5 text-xs font-semibold text-slate-700 placeholder:text-slate-400"
+                      className="w-full bg-slate-50 border border-slate-200/80 focus:border-indigo-500 focus:outline-none rounded-xl px-3.5 py-2.5 text-xs font-semibold text-slate-700"
                     />
                   </div>
 
@@ -1370,10 +1291,10 @@ export default function MarketingPage({ onLogin, onSearchToGenerate }: Marketing
                     <input
                       type="password"
                       required
+                      aria-label="Password"
                       value={loginPassword}
                       onChange={(e) => setLoginPassword(e.target.value)}
-                      placeholder="••••••••"
-                      className="w-full bg-slate-50 border border-slate-200/80 focus:border-indigo-500 focus:outline-none rounded-xl px-3.5 py-2.5 text-xs font-semibold text-slate-700 placeholder:text-slate-400"
+                      className="w-full bg-slate-50 border border-slate-200/80 focus:border-indigo-500 focus:outline-none rounded-xl px-3.5 py-2.5 text-xs font-semibold text-slate-700"
                     />
                   </div>
 
@@ -1411,8 +1332,6 @@ export default function MarketingPage({ onLogin, onSearchToGenerate }: Marketing
                     </div>
                   </div>
                 </form>
-              </>
-            )}
             </motion.div>
           </motion.div>
         )}

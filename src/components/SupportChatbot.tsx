@@ -328,10 +328,10 @@ export default function SupportChatbot({ onNavigate, activeTab }: SupportChatbot
               {/* Input field */}
               <input
                 type="text"
+                aria-label="Ask guide message"
                 value={input}
                 onChange={(e) => setInput(e.target.value)}
-                placeholder={isListening ? "Listening..." : "Ask guide..."}
-                className="flex-1 bg-transparent border-none text-[11px] text-slate-800 placeholder:text-slate-400 focus:outline-none focus:ring-0 font-medium px-1 py-1"
+                className="flex-1 bg-transparent border-none text-[11px] text-slate-800 focus:outline-none focus:ring-0 font-medium px-1 py-1"
               />
 
               {/* Send button */}

@@ -169,9 +169,8 @@ export default function SettingsPage({
     if (targetPlan === plan) return;
 
     if (planLevels[targetPlan] > planLevels[plan]) {
-      // Immediate Upgrade
+      // Immediate Upgrade - server response triggers authoritative single toast in App.tsx
       setPlan(targetPlan);
-      triggerToast(`Plan upgraded to ${targetPlan.toUpperCase()} successfully!`);
     } else {
       // Downgrade requires confirmation
       setPendingPlan(targetPlan);
@@ -181,7 +180,6 @@ export default function SettingsPage({
   const confirmPlanDowngrade = () => {
     if (pendingPlan) {
       setPlan(pendingPlan);
-      triggerToast(`Plan updated to ${pendingPlan.toUpperCase()}`);
       setPendingPlan(null);
     }
   };
@@ -490,7 +488,6 @@ export default function SettingsPage({
                     value={newNameInput}
                     onChange={(e) => setNewNameInput(e.target.value)}
                     className="w-full bg-slate-50 border border-slate-200 rounded-xl px-3.5 py-2.5 text-xs font-bold text-slate-900 focus:outline-none focus:border-indigo-600"
-                    placeholder="Alex Vance"
                   />
                 </div>
 
@@ -502,7 +499,6 @@ export default function SettingsPage({
                     value={namePasswordConfirm}
                     onChange={(e) => setNamePasswordConfirm(e.target.value)}
                     className="w-full bg-slate-50 border border-slate-200 rounded-xl px-3.5 py-2.5 text-xs font-bold text-slate-900 focus:outline-none focus:border-indigo-600 font-mono"
-                    placeholder="••••••••••••"
                   />
                 </div>
 
@@ -586,7 +582,6 @@ export default function SettingsPage({
                     value={newEmailInput}
                     onChange={(e) => setNewEmailInput(e.target.value)}
                     className="w-full bg-slate-50 border border-slate-200 rounded-xl px-3.5 py-2.5 text-xs font-bold text-slate-900 focus:outline-none focus:border-indigo-600"
-                    placeholder="alex@corvane.co"
                   />
                 </div>
 
@@ -598,7 +593,6 @@ export default function SettingsPage({
                     value={emailPasswordConfirm}
                     onChange={(e) => setEmailPasswordConfirm(e.target.value)}
                     className="w-full bg-slate-50 border border-slate-200 rounded-xl px-3.5 py-2.5 text-xs font-bold text-slate-900 focus:outline-none focus:border-indigo-600 font-mono"
-                    placeholder="••••••••••••"
                   />
                 </div>
 
@@ -684,7 +678,6 @@ export default function SettingsPage({
                       value={bankName}
                       onChange={(e) => setBankName(e.target.value)}
                       className="w-full bg-slate-50 border border-slate-200 rounded-xl px-3.5 py-2.5 text-xs font-bold text-slate-900 focus:outline-none focus:border-indigo-600"
-                      placeholder="Chase Bank"
                     />
                   </div>
 
@@ -697,7 +690,6 @@ export default function SettingsPage({
                         value={accountNumber}
                         onChange={(e) => setAccountNumber(e.target.value)}
                         className="w-full bg-slate-50 border border-slate-200 rounded-xl px-3.5 py-2.5 text-xs font-bold text-slate-900 focus:outline-none focus:border-indigo-600 font-mono"
-                        placeholder="9812-4829-12"
                       />
                     </div>
 
@@ -709,7 +701,6 @@ export default function SettingsPage({
                         value={routingNumber}
                         onChange={(e) => setRoutingNumber(e.target.value)}
                         className="w-full bg-slate-50 border border-slate-200 rounded-xl px-3.5 py-2.5 text-xs font-bold text-slate-900 focus:outline-none focus:border-indigo-600 font-mono"
-                        placeholder="121000248"
                       />
                     </div>
                   </div>
@@ -724,7 +715,6 @@ export default function SettingsPage({
                     value={paypalEmail}
                     onChange={(e) => setPaypalEmail(e.target.value)}
                     className="w-full bg-slate-50 border border-slate-200 rounded-xl px-3.5 py-2.5 text-xs font-bold text-slate-900 focus:outline-none focus:border-indigo-600"
-                    placeholder="alex.vance@agency.com"
                   />
                 </div>
               )}
@@ -1010,7 +1000,6 @@ export default function SettingsPage({
                   value={currentPassword}
                   onChange={(e) => setCurrentPassword(e.target.value)}
                   className="w-full bg-slate-50 border border-slate-200 rounded-xl px-3.5 py-2.5 text-xs font-bold text-slate-900 focus:outline-none focus:border-indigo-600 font-mono"
-                  placeholder="••••••••••••"
                 />
               </div>
 
@@ -1023,7 +1012,6 @@ export default function SettingsPage({
                     value={newPassword}
                     onChange={(e) => setNewPassword(e.target.value)}
                     className="w-full bg-slate-50 border border-slate-200 rounded-xl px-3.5 py-2.5 text-xs font-bold text-slate-900 focus:outline-none focus:border-indigo-600 font-mono"
-                    placeholder="••••••••••••"
                   />
                 </div>
 
@@ -1035,7 +1023,6 @@ export default function SettingsPage({
                     value={confirmPassword}
                     onChange={(e) => setConfirmPassword(e.target.value)}
                     className="w-full bg-slate-50 border border-slate-200 rounded-xl px-3.5 py-2.5 text-xs font-bold text-slate-900 focus:outline-none focus:border-indigo-600 font-mono"
-                    placeholder="••••••••••••"
                   />
                 </div>
               </div>
@@ -1157,7 +1144,6 @@ export default function SettingsPage({
                     value={deleteEmailConfirm}
                     onChange={(e) => setDeleteEmailConfirm(e.target.value)}
                     className="w-full bg-slate-50 border border-slate-200 rounded-xl px-3.5 py-2.5 text-xs font-bold text-slate-900 focus:outline-none focus:border-rose-600"
-                    placeholder={profileEmail}
                   />
                 </div>
 

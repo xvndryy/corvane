@@ -6,7 +6,7 @@ import ProjectBuilder from "./components/ProjectBuilder";
 import SupportChatbot from "./components/SupportChatbot";
 import MarketingPage from "./components/MarketingPage";
 import AdminPanel from "./components/AdminPanel";
-import GlobalToast from "./components/GlobalToast";
+import GlobalToast, { triggerToast } from "./components/GlobalToast";
 import { SettingsSubTab } from "./components/SettingsPage";
 import { Project } from "./types";
 
@@ -69,79 +69,67 @@ export default function App() {
   const [isLoggedIn, setIsLoggedIn] = useState<boolean>(false);
   const [isAuthChecking, setIsAuthChecking] = useState<boolean>(true);
   const [initialPrompt, setInitialPrompt] = useState("");
-  const [userEmail, setUserEmail] = useState("guest@example.com");
+  const [userEmail, setUserEmail] = useState("");
 
   // Subscription plan states
-  const [plan, setPlanState] = useState<UserPlan>('pro');
+  const [plan, setPlanState] = useState<UserPlan>('free');
   const [usesUsedToday, setUsesUsedToday] = useState<number>(() => {
     return Number(localStorage.getItem("siteai_uses_used_today") || "0");
   });
   const [googleMapsKey, setGoogleMapsKey] = useState<string>(() => {
     const saved = localStorage.getItem("siteai_google_maps_key");
-    if (!saved || saved === "AIzaSyBjDYrOzrtMeohPtoPthiBxIzKwgpohBHY") {
-      return "AIzaSyD0yuGUq80UPcRrDZ4eMyY6rKn1Ui4jtx0";
+    if (saved && (saved.includes("AIzaSyBjDYrOz") || saved.includes("AIzaSyD0yuGU"))) {
+      localStorage.removeItem("siteai_google_maps_key");
+      return "";
     }
-    return saved;
+    return saved || "";
   });
   const [placesApiKey, setPlacesApiKey] = useState<string>(() => {
     const saved = localStorage.getItem("siteai_places_api_key");
-    if (!saved || saved === "AIzaSyBjDYrOzrtMeohPtoPthiBxIzKwgpohBHY") {
-      return "AIzaSyCTjVc21UrJU3bJPUmq-s9j7bJ5oHkKyoc";
+    if (saved && (saved.includes("AIzaSyBjDYrOz") || saved.includes("AIzaSyCTjVc21"))) {
+      localStorage.removeItem("siteai_places_api_key");
+      return "";
     }
-    return saved;
+    return saved || "";
   });
-
-  const [appToast, setAppToast] = useState<string | null>(null);
-  const showAppToast = (msg: string) => {
-    setAppToast(msg);
-    setTimeout(() => setAppToast(null), 4500);
-  };
 
   // Verify server-side session on mount
   const checkAuth = async () => {
     try {
-      let storedToken = localStorage.getItem("corvane_auth_token");
-      let headers: Record<string, string> = {};
-      if (storedToken) {
-        headers["Authorization"] = `Bearer ${storedToken}`;
+      const storedToken = localStorage.getItem("corvane_auth_token");
+      if (!storedToken) {
+        setIsLoggedIn(false);
+        setUserEmail("");
+        setIsAuthChecking(false);
+        return;
       }
-      let res = await fetch("/api/auth/me", { headers });
-
-      if (!res.ok) {
-        // Auto-login default guest account to obtain valid session token
-        const loginRes = await fetch("/api/auth/login", {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ email: "guest@example.com", password: "password123" })
-        });
-        if (loginRes.ok) {
-          const loginData = await loginRes.json();
-          if (loginData.token) {
-            localStorage.setItem("corvane_auth_token", loginData.token);
-            storedToken = loginData.token;
-            headers["Authorization"] = `Bearer ${storedToken}`;
-            res = await fetch("/api/auth/me", { headers });
-          }
-        }
-      }
+      const headers: Record<string, string> = {
+        "Authorization": `Bearer ${storedToken}`
+      };
+      const res = await fetch("/api/auth/verify", { headers });
 
       if (res.ok) {
         const data = await res.json();
         if (data.success && data.user) {
           setIsLoggedIn(true);
           setUserEmail(data.user.email);
-          setPlanState(mapPlan(data.user.plan || "pro"));
+          setPlanState(mapPlan(data.user.plan || "free"));
           if (data.usesUsedToday !== undefined) {
             setUsesUsedToday(data.usesUsedToday);
           }
+          return;
         }
-      } else {
-        // Default to logged in guest user if server is running
-        setIsLoggedIn(true);
       }
+
+      // Token invalid or session expired - clear invalid token
+      localStorage.removeItem("corvane_auth_token");
+      setIsLoggedIn(false);
+      setUserEmail("");
     } catch (err) {
       console.error("Failed to verify server session:", err);
-      setIsLoggedIn(true);
+      localStorage.removeItem("corvane_auth_token");
+      setIsLoggedIn(false);
+      setUserEmail("");
     } finally {
       setIsAuthChecking(false);
     }
@@ -149,13 +137,13 @@ export default function App() {
 
   useEffect(() => {
     checkAuth();
-    fetch("/api/config")
+    fetch("/api/config/maps-key")
       .then((res) => res.json())
       .then((cfg) => {
-        if (cfg.googleMapsKey && (!localStorage.getItem("siteai_google_maps_key") || localStorage.getItem("siteai_google_maps_key") === "AIzaSyBjDYrOzrtMeohPtoPthiBxIzKwgpohBHY")) {
+        if (cfg.googleMapsKey) {
           setGoogleMapsKey(cfg.googleMapsKey);
         }
-        if (cfg.placesApiKey && (!localStorage.getItem("siteai_places_api_key") || localStorage.getItem("siteai_places_api_key") === "AIzaSyBjDYrOzrtMeohPtoPthiBxIzKwgpohBHY")) {
+        if (cfg.placesApiKey) {
           setPlacesApiKey(cfg.placesApiKey);
         }
       })
@@ -177,15 +165,17 @@ export default function App() {
       if (res.ok) {
         const data = await res.json();
         if (data.user?.plan) {
-          setPlanState(mapPlan(data.user.plan));
-          showAppToast(`Plan updated to ${newPlan.toUpperCase()} successfully!`);
+          const canonical = mapPlan(data.user.plan);
+          setPlanState(canonical);
+          triggerToast(`Plan updated to ${canonical.toUpperCase()} successfully!`);
         }
       } else {
-        const errData = await res.json();
-        showAppToast(errData.error || "Failed to update subscription plan on server.");
+        const errData = await res.json().catch(() => ({}));
+        triggerToast(errData.error || "Failed to update subscription plan on server.");
       }
     } catch (err) {
       console.error("Error updating subscription plan:", err);
+      triggerToast("Network error updating subscription plan.");
     }
   };
 
@@ -202,7 +192,7 @@ export default function App() {
     }
     localStorage.removeItem("corvane_auth_token");
     setIsLoggedIn(false);
-    setUserEmail("guest@example.com");
+    setUserEmail("");
     setSelectedProject(null);
   };
 
@@ -242,7 +232,7 @@ export default function App() {
 
   const incrementUses = (amount: number = 1): boolean => {
     if (usesUsedToday + amount > maxUses) {
-      showAppToast(`⚡ Limit Reached! You have used ${usesUsedToday}/${maxUses} daily credits on your ${plan.charAt(0).toUpperCase() + plan.slice(1)} plan. Upgrade in Settings to unlock more.`);
+      triggerToast(`⚡ Limit Reached! You have used ${usesUsedToday}/${maxUses} daily credits on your ${plan.charAt(0).toUpperCase() + plan.slice(1)} plan. Upgrade in Settings to unlock more.`);
       return false;
     }
     const updated = usesUsedToday + amount;
@@ -251,74 +241,25 @@ export default function App() {
     return true;
   };
 
-  // Load projects from localStorage on startup or user change
+  // Load projects from localStorage on startup or user change (NO placeholders)
   useEffect(() => {
     const key = `siteai_projects_${userEmail}`;
     const saved = localStorage.getItem(key);
     if (saved) {
       try {
-        setProjects(JSON.parse(saved));
+        const parsed: Project[] = JSON.parse(saved);
+        // Clean out any legacy placeholder/seed projects
+        const realProjects = parsed.filter(p => p.id !== 'proj-seed' && !p.id.startsWith('placeholder-'));
+        setProjects(realProjects);
+        if (realProjects.length !== parsed.length) {
+          localStorage.setItem(key, JSON.stringify(realProjects));
+        }
       } catch (err) {
         console.error("Failed to parse saved projects:", err);
+        setProjects([]);
       }
     } else {
-      // Seed a beautiful high-fidelity startup project so the dashboard looks stunning out of the box!
-      const initialProject: Project = {
-        id: "proj-seed",
-        name: "Chronos AI",
-        description: "AI-powered calendar optimizer and cognitive focus scheduler for design-forward remote teams.",
-        createdAt: new Date().toISOString(),
-        updatedAt: new Date().toISOString(),
-        status: "draft",
-        colors: {
-          primary: "#4F46E5",
-          secondary: "#F5F3FF",
-          background: "#FAFAFC",
-          text: "#1E1B4B",
-          accent: "#10B981"
-        },
-        fonts: {
-          heading: "Outfit",
-          body: "Inter"
-        },
-        sections: [
-          {
-            id: "hero-1",
-            type: "hero",
-            title: "Reclaim your focus with autonomous time planning",
-            subtitle: "CHRONOS AI",
-            description: "Meet Chronos — the calm, automated scheduling intelligence that designs your workday around your cognitive peaks, keeping distracting noise at bay.",
-            layoutType: "split",
-            primaryButton: { label: "Start Free Trial", url: "#signup" },
-            secondaryButton: { label: "Watch Demo", url: "#demo" }
-          },
-          {
-            id: "features-1",
-            type: "features",
-            title: "Built to defend your undivided attention",
-            subtitle: "PRODUCTIVITY REIMAGINED",
-            layoutType: "grid",
-            items: [
-              { id: "feat-1", title: "Cognitive Load Mapping", description: "Automatically detects your periods of peak focus and reserves them for deep, uninterrupted creative blocks.", iconName: "BrainCircuit" },
-              { id: "feat-2", title: "Unified Calm Inbox", description: "Sifts, batches, and delivers notifications in discrete intervals so you stay in flow without constant interruptions.", iconName: "Inbox" },
-              { id: "feat-3", title: "Autonomous Rescheduling", description: "If a meeting runs over or plans shift, your calendar intelligently restructures itself in seconds.", iconName: "Calendar" }
-            ]
-          },
-          {
-            id: "testimonials-1",
-            type: "testimonials",
-            title: "Lauded by high-performing teams",
-            subtitle: "TESTIMONIALS",
-            layoutType: "centered",
-            items: [
-              { id: "test-1", title: "A complete life changer", quote: "Chronos freed up 15 hours of meeting fatigue every single week. Our engineering team can finally stay in the zone.", name: "Marcus Thorne", role: "VPE, Linear Flow" },
-              { id: "test-2", title: "Incredibly intuitive and peaceful", quote: "The scheduling system is magically accurate. I open my dashboard and it already knows when I will be ready to write.", name: "Sophia Martinez", role: "Lead Author" }
-            ]
-          }
-        ]
-      };
-      setProjects([initialProject]);
-      localStorage.setItem(key, JSON.stringify([initialProject]));
+      setProjects([]);
     }
   }, [userEmail]);
 
@@ -379,26 +320,16 @@ export default function App() {
           checkAuth();
         }} 
         onSearchToGenerate={(promptText) => {
-          setIsLoggedIn(true);
           setInitialPrompt(promptText);
-          setActiveTab('dashboard');
-          checkAuth();
         }} 
       />
     );
   }
 
   return (
-    <div id="app-root" className="flex flex-col md:flex-row min-h-screen bg-white text-slate-800 font-sans antialiased overflow-x-hidden selection:bg-indigo-600 selection:text-white relative">
+    <div id="app-root" className="flex flex-col md:flex-row h-screen w-full bg-white text-slate-800 font-sans antialiased overflow-hidden selection:bg-indigo-600 selection:text-white relative">
       {/* Global Toast Notification System */}
       <GlobalToast />
-
-      {/* Legacy Toast Notification fallback */}
-      {appToast && (
-        <div className="fixed top-5 right-5 z-50 bg-slate-900/95 backdrop-blur-md text-white border border-slate-700/80 px-5 py-3.5 rounded-2xl shadow-2xl text-xs font-semibold animate-in slide-in-from-top-4 duration-300 flex items-center gap-2 max-w-md">
-          <span>{appToast}</span>
-        </div>
-      )}
 
       {/* Mobile Top Header */}
       <div className="md:hidden flex items-center justify-between px-4 py-2.5 bg-white border-b border-slate-100 sticky top-0 z-40 w-full shrink-0">
